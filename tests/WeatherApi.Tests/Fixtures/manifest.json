@@ -1,0 +1,41 @@
+{
+  "model": "gfs_global",
+  "locations": [
+    {
+      "latitude": 52.52,
+      "longitude": 13.405,
+      "name": "Berlin"
+    },
+    {
+      "latitude": 47.421,
+      "longitude": 10.985,
+      "name": "Zugspitze area"
+    }
+  ],
+  "pressureLevelsHpa": [
+    1000,
+    925,
+    850,
+    700,
+    500,
+    300
+  ],
+  "sanitization": "Public landmark coordinates; no credentials or personal route data. JSON formatting only; provider values retained.",
+  "captures": [
+    {
+      "file": "elevation.json",
+      "url": "https://api.open-meteo.com/v1/elevation?latitude=52.52,47.421&longitude=13.405,10.985",
+      "capturedAtUtc": "2026-10-20T21:36:20.7538740+00:00"
+    },
+    {
+      "file": "surface.json",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude=52.52,47.421&longitude=13.405,10.985&models=gfs_global&timezone=UTC&forecast_hours=3&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&hourly=temperature_2m,apparent_temperature,precipitation,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+      "capturedAtUtc": "2026-10-20T21:36:21.0062558+00:00"
+    },
+    {
+      "file": "pressure-levels.json",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude=52.52,47.421&longitude=13.405,10.985&models=gfs_global&timezone=UTC&forecast_hours=3&wind_speed_unit=ms&temperature_unit=celsius&precipitation_unit=mm&hourly=temperature_1000hPa,relative_humidity_1000hPa,wind_speed_1000hPa,wind_direction_1000hPa,geopotential_height_1000hPa,cloud_cover_1000hPa,temperature_925hPa,relative_humidity_925hPa,wind_speed_925hPa,wind_direction_925hPa,geopotential_height_925hPa,cloud_cover_925hPa,temperature_850hPa,relative_humidity_850hPa,wind_speed_850hPa,wind_direction_850hPa,geopotential_height_850hPa,cloud_cover_850hPa,temperature_700hPa,relative_humidity_700hPa,wind_speed_700hPa,wind_direction_700hPa,geopotential_height_700hPa,cloud_cover_700hPa,temperature_500hPa,relative_humidity_500hPa,wind_speed_500hPa,wind_direction_500hPa,geopotential_height_500hPa,cloud_cover_500hPa,temperature_300hPa,relative_humidity_300hPa,wind_speed_300hPa,wind_direction_300hPa,geopotential_height_300hPa,cloud_cover_300hPa",
+      "capturedAtUtc": "2026-10-20T21:36:21.2497012+00:00"
+    }
+  ]
+}

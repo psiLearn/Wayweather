@@ -1,0 +1,125 @@
+[
+  {
+    "latitude": 52.54149,
+    "longitude": 13.359375,
+    "generationtime_ms": 0.09822845458984375,
+    "utc_offset_seconds": 0,
+    "timezone": "GMT",
+    "timezone_abbreviation": "GMT",
+    "elevation": 37.0,
+    "hourly_units": {
+      "time": "iso8601",
+      "temperature_2m": "°C",
+      "apparent_temperature": "°C",
+      "precipitation": "mm",
+      "precipitation_probability": "%",
+      "wind_speed_10m": "m/s",
+      "wind_direction_10m": "°",
+      "wind_gusts_10m": "m/s"
+    },
+    "hourly": {
+      "time": [
+        "2026-10-20T21:00",
+        "2026-10-20T22:00",
+        "2026-10-20T23:00"
+      ],
+      "temperature_2m": [
+        9.3,
+        9.4,
+        9.8
+      ],
+      "apparent_temperature": [
+        6.3,
+        6.7,
+        7.2
+      ],
+      "precipitation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "precipitation_probability": [
+        0,
+        0,
+        0
+      ],
+      "wind_speed_10m": [
+        3.64,
+        2.86,
+        2.64
+      ],
+      "wind_direction_10m": [
+        111,
+        115,
+        119
+      ],
+      "wind_gusts_10m": [
+        10.9,
+        9.6,
+        8.7
+      ]
+    }
+  },
+  {
+    "latitude": 47.386917,
+    "longitude": 11.015625,
+    "generationtime_ms": 0.08094310760498047,
+    "utc_offset_seconds": 0,
+    "timezone": "GMT",
+    "timezone_abbreviation": "GMT",
+    "elevation": 2924.0,
+    "location_id": 1,
+    "hourly_units": {
+      "time": "iso8601",
+      "temperature_2m": "°C",
+      "apparent_temperature": "°C",
+      "precipitation": "mm",
+      "precipitation_probability": "%",
+      "wind_speed_10m": "m/s",
+      "wind_direction_10m": "°",
+      "wind_gusts_10m": "m/s"
+    },
+    "hourly": {
+      "time": [
+        "2026-10-20T21:00",
+        "2026-10-20T22:00",
+        "2026-10-20T23:00"
+      ],
+      "temperature_2m": [
+        -2.6,
+        -2.9,
+        -2.6
+      ],
+      "apparent_temperature": [
+        -6.6,
+        -7.0,
+        -6.8
+      ],
+      "precipitation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "precipitation_probability": [
+        0,
+        0,
+        0
+      ],
+      "wind_speed_10m": [
+        2.45,
+        2.62,
+        2.73
+      ],
+      "wind_direction_10m": [
+        168,
+        173,
+        172
+      ],
+      "wind_gusts_10m": [
+        3.1,
+        2.8,
+        3.1
+      ]
+    }
+  }
+]

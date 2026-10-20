@@ -120,12 +120,14 @@ Execute these steps in order. Each step should leave the solution buildable. Che
 
 ### Step 2 — Verify provider capabilities with small requests
 
-- [ ] Request elevation for two known positions and record the response, units, dataset, vertical reference, and batching constraints.
-- [ ] Request surface forecasts for the same positions and inspect timestamps, null values, precipitation intervals, and model metadata.
-- [ ] Select a weather model and request pressure-level temperature, humidity, wind, and geopotential height. Record supported levels and geographical/temporal coverage.
-- [ ] Confirm which vertical variables are actually available. Make cloud shading optional if the chosen model lacks pressure-level cloud data.
-- [ ] Save sanitized representative JSON responses under `tests/WeatherApi.Tests/Fixtures/` and record the provider decisions in `docs/providers.md`.
-- [ ] Define an explicit height conversion or documented approximation between terrain height and atmospheric geopotential height before comparing them.
+- [x] Request elevation for two known positions and record the response, units, dataset, vertical reference, and batching constraints.
+- [x] Request surface forecasts for the same positions and inspect timestamps, null values, precipitation intervals, and model metadata.
+- [x] Select a weather model and request pressure-level temperature, humidity, wind, and geopotential height. Record supported levels and geographical/temporal coverage.
+- [x] Confirm which vertical variables are actually available. Make cloud shading optional if the chosen model lacks pressure-level cloud data.
+- [x] Save sanitized representative JSON responses under `tests/WeatherApi.Tests/Fixtures/` and record the provider decisions in `docs/providers.md`.
+- [x] Define an explicit height conversion or documented approximation between terrain height and atmospheric geopotential height before comparing them.
+
+Verification results and reproduction instructions: [docs/providers.md](docs/providers.md).
 
 **Done when:** fixtures demonstrate that the selected provider can supply both surface and vertical data, and height conventions are documented.
 
