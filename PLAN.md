@@ -107,14 +107,14 @@ Execute these steps in order. Each step should leave the solution buildable. Che
 
 ### Step 1 — Create the solution and Giraffe host
 
-- [ ] Check the installed SDK with `dotnet --list-sdks`; select .NET 10 and pin an installed compatible SDK in `global.json`.
-- [ ] Create the solution with `dotnet new sln -n WeatherApp`.
-- [ ] Create the API with `dotnet new web -lang F# -f net10.0 -o src/WeatherApi`.
-- [ ] Create the test project with `dotnet new xunit -lang F# -f net10.0 -o tests/WeatherApi.Tests`.
-- [ ] Add both projects to the solution and reference the API project from the test project.
-- [ ] Add a compatible stable Giraffe package to the API project and pin its version.
-- [ ] Configure `AddGiraffe`, `UseGiraffe`, JSON serialization, logging, and `GET /health` in `Program.fs`.
-- [ ] Run `dotnet build` and launch the API; verify `/health` returns HTTP 200.
+- [x] Check the installed SDK with `dotnet --list-sdks`; select .NET 10 and pin an installed compatible SDK in `global.json`.
+- [x] Create the solution with `dotnet new sln -n WeatherApp`.
+- [x] Create the API with `dotnet new web -lang F# -f net10.0 -o src/WeatherApi`.
+- [x] Create the test project with `dotnet new xunit -lang F# -f net10.0 -o tests/WeatherApi.Tests`.
+- [x] Add both projects to the solution and reference the API project from the test project.
+- [x] Add a compatible stable Giraffe package to the API project and pin its version.
+- [x] Configure `AddGiraffe`, `UseGiraffe`, JSON serialization, logging, and `GET /health` in `Program.fs`.
+- [x] Run `dotnet build` and launch the API; verify `/health` returns HTTP 200.
 
 **Done when:** a clean checkout restores and builds, and the Giraffe host answers a health request.
 
