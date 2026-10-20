@@ -1,0 +1,59 @@
+namespace WeatherApi
+
+open System
+open Microsoft.Extensions.Options
+
+/// Bound from WeatherApi; credentials can be supplied through environment variables.
+[<AllowNullLiteral>]
+type WeatherApiOptions() =
+    member val MaxVertices = 10000 with get, set
+    member val MaxSamples = 200 with get, set
+    member val MaxSampleDistanceKm = 1.0 with get, set
+    member val MaxSampleIntervalMinutes = 15.0 with get, set
+    member val ElevationBaseUrl = "https://api.open-meteo.com/v1/elevation" with get, set
+    member val ForecastBaseUrl = "https://api.open-meteo.com/v1/forecast" with get, set
+    member val WeatherModel = "gfs_global" with get, set
+    member val ApiKey = "" with get, set
+    member val ElevationBatchSize = 100 with get, set
+    member val ForecastBatchSize = 2 with get, set
+    member val RequestTimeoutSeconds = 30 with get, set
+    member val MaxConcurrency = 4 with get, set
+    member val ElevationCacheMinutes = 1440 with get, set
+    member val ForecastCacheMinutes = 30 with get, set
+    member val ResultTtlMinutes = 60 with get, set
+
+module Configuration =
+    let private positive value = Double.IsFinite value && value > 0.0
+    let private httpsUrl value =
+        match Uri.TryCreate(value, UriKind.Absolute) with
+        | true, uri -> uri.Scheme = Uri.UriSchemeHttps && String.IsNullOrEmpty uri.UserInfo
+        | _ -> false
+
+    let validate (options: WeatherApiOptions) =
+        [
+            "MaxVertices", options.MaxVertices >= 2, "must be at least 2."
+            "MaxSamples", options.MaxSamples >= 2, "must be at least 2."
+            "MaxSampleDistanceKm", positive options.MaxSampleDistanceKm, "must be positive and finite."
+            "MaxSampleIntervalMinutes", positive options.MaxSampleIntervalMinutes, "must be positive and finite."
+            "ElevationBaseUrl", httpsUrl options.ElevationBaseUrl, "must be an absolute HTTPS URL without user credentials."
+            "ForecastBaseUrl", httpsUrl options.ForecastBaseUrl, "must be an absolute HTTPS URL without user credentials."
+            "WeatherModel", not (String.IsNullOrWhiteSpace options.WeatherModel), "must not be empty."
+            "ElevationBatchSize", options.ElevationBatchSize > 0 && options.ElevationBatchSize <= 100, "must be between 1 and 100."
+            "ForecastBatchSize", options.ForecastBatchSize > 0, "must be positive."
+            "MaxConcurrency", options.MaxConcurrency > 0, "must be positive."
+            "RequestTimeoutSeconds", options.RequestTimeoutSeconds > 0, "must be positive."
+            "ElevationCacheMinutes", options.ElevationCacheMinutes > 0, "must be positive."
+            "ForecastCacheMinutes", options.ForecastCacheMinutes > 0, "must be positive."
+            "ResultTtlMinutes", options.ResultTtlMinutes > 0, "must be positive."
+        ]
+        |> List.choose (fun (field, valid, message) ->
+            if valid then None else Some $"WeatherApi:{field} {message}")
+
+    let isValid options = validate options |> List.isEmpty
+
+type WeatherApiOptionsValidator() =
+    interface IValidateOptions<WeatherApiOptions> with
+        member _.Validate(_, options) =
+            match Configuration.validate options with
+            | [] -> ValidateOptionsResult.Success
+            | failures -> ValidateOptionsResult.Fail(failures)

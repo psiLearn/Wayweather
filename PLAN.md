@@ -133,13 +133,15 @@ Verification results and reproduction instructions: [docs/providers.md](docs/pro
 
 ### Step 3 — Define domain types, DTOs, and configuration
 
-- [ ] Add `Domain.fs` with units of measure for metres, kilometres, seconds, and speed; define route, timed sample, weather, metadata, and quality-flag types.
-- [ ] Add `Contracts.fs` with request/response DTOs. Specify JSON property names, nullable fields, timestamp format, and units explicitly.
-- [ ] Validate LineString geometry, finite coordinates, latitude/longitude bounds, distinct positions, positive finite speed, and a departure time containing an offset.
-- [ ] Define typed errors for validation, missing coverage, unavailable providers, timeout, and missing results.
-- [ ] Add configurable vertex/sample limits, sampling gaps, provider settings, request timeout, concurrency, cache lifetime, and result TTL.
-- [ ] Register F# source files in dependency order in the project file; keep `Program.fs` last.
-- [ ] Add contract tests for valid JSON, malformed geometry, missing offsets, invalid speed, and nullable response fields.
+- [x] Add `Domain.fs` with units of measure for metres, kilometres, seconds, and speed; define route, timed sample, weather, metadata, and quality-flag types.
+- [x] Add `Contracts.fs` with request/response DTOs. Specify JSON property names, nullable fields, timestamp format, and units explicitly.
+- [x] Validate LineString geometry, finite coordinates, latitude/longitude bounds, distinct positions, positive finite speed, and a departure time containing an offset.
+- [x] Define typed errors for validation, missing coverage, unavailable providers, timeout, and missing results.
+- [x] Add configurable vertex/sample limits, sampling gaps, provider settings, request timeout, concurrency, cache lifetime, and result TTL.
+- [x] Register F# source files in dependency order in the project file; keep `Program.fs` last.
+- [x] Add contract tests for valid JSON, malformed geometry, missing offsets, invalid speed, and nullable response fields.
+
+Contract details and configuration: [docs/contracts.md](docs/contracts.md).
 
 **Done when:** an input can be converted into a validated domain request without making network calls.
 

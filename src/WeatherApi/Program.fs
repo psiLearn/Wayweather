@@ -1,15 +1,19 @@
 module WeatherApi.Program
 
-open System.Text.Json
 open Giraffe
 open Microsoft.AspNetCore.Builder
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Options
 
 let createApp (args: string array) =
     let builder = WebApplication.CreateBuilder(args)
     builder.Services.AddGiraffe() |> ignore
+    builder.Services.AddSingleton<IValidateOptions<WeatherApiOptions>, WeatherApiOptionsValidator>() |> ignore
+    builder.Services.AddOptions<WeatherApiOptions>()
+        .Bind(builder.Configuration.GetSection("WeatherApi"))
+        .ValidateOnStart() |> ignore
     builder.Services.AddSingleton<Json.ISerializer>(
-        Json.Serializer(JsonSerializerOptions(JsonSerializerDefaults.Web))) |> ignore
+        Json.Serializer(Contracts.jsonOptions)) |> ignore
     let app = builder.Build()
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}

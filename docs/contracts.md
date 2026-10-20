@@ -1,0 +1,64 @@
+# Contracts and configuration (step 3)
+
+`Contracts.parseRequest maxVertices json` converts JSON to `Result<Domain.RouteRequest, Domain.AppError>` without network calls. Only `/health` is exposed over HTTP today; forecast endpoints and domain-to-response mapping are future work.
+
+## Request
+
+```json
+{
+  "path": { "type": "LineString", "coordinates": [[11.0, 47.0], [12.0, 48.0]] },
+  "departureTime": "2026-10-21T08:00:00+02:00",
+  "averageSpeedKmh": 5.0,
+  "includeVerticalProfile": true
+}
+```
+
+The date is illustrative. Forecast coverage validation comes with the weather adapter.
+
+- `path`, `departureTime`, and `averageSpeedKmh` are required. An omitted `includeVerticalProfile` defaults to false.
+- Coordinates contain exactly two JSON numbers in **longitude, latitude** order. Altitude coordinates are deliberately unsupported in this ground-route contract; elevation will come from the provider.
+- Longitude is within [-180, 180], latitude within [-90, 90]. All coordinates and speeds must be finite; speed must be positive.
+- At least two geographically distinct positions are required. +180 and -180 on the same latitude denote the same point, as do different longitudes at a pole. Consecutive duplicates elsewhere are accepted for later route normalization.
+- Departure uses `yyyy-MM-ddTHH:mm:ss`, optional 1–7 fractional digits, and either uppercase `Z` or an explicit `+HH:mm`/`-HH:mm` offset. Validation rejects impossible dates and normalizes to UTC.
+- The vertex count is bounded before conversion. Sampling and forecast-horizon limits will be enforced by later services.
+- JSON uses shared web defaults: camelCase output and case-insensitive property matching on input. Numeric strings are rejected. Unknown properties are ignored.
+
+Malformed JSON and incompatible property types produce `MalformedJson`. Missing values or invalid domain values produce `Validation` with field-specific issues. Additional domain cases cover missing forecast coverage, provider failure, provider timeout, and unknown result IDs. HTTP error mapping is planned for step 8.
+
+## Response types
+
+`ForecastResponseDto` defines `id`, `totalDistanceKm`, `durationSeconds`, `samples`, `metadata`, `expiresAtUtc`, and `meteogramUrl`. The latter may be null until chart generation exists. IDs are UUID strings. Timestamps serialize as ISO 8601; future response mapping must normalize all timestamps to UTC.
+
+Each sample carries `latitude`, `longitude`, `terrainElevationM`, `distanceKm`, `arrivalUtc`, `surface`, `verticalProfile`, and `qualityFlags`. Missing numeric weather/elevation values serialize as JSON `null`, never zero. A null vertical profile means absent/unavailable; an empty array means no levels. Surface is an object whose individual measurements can be null. Quality flag wire names are `missingElevation`, `missingWeather`, `belowTerrain`, `outsideVerticalCoverage`, and `approximateHeightReference`.
+
+Units are explicit in property names: `C` for Celsius, `M` for metres, `Km` for kilometres, `Ms` for metres per second, `Mm` for millimetres, `Percent` for percentages, and `Degrees` for directions. Duration is seconds. Precipitation has nullable `precipitationIntervalStartUtc` and `precipitationIntervalEndUtc` fields so an accumulation retains its period. Mapping must supply both boundaries together when an accumulation is available.
+
+Metadata contains provider/model, retrieval time, nullable model-run time, elevation source, height reference, and attribution strings. See [provider decisions](providers.md) for interpretation. Domain types use F# options and units of measure; JSON DTOs use nullable values and plain numbers. Do not serialize domain types directly.
+
+## Configuration
+
+The host binds `WeatherApiOptions` from the `WeatherApi` configuration section and validates it on startup. Invalid settings are reported together with their configuration keys and constraints, for example `WeatherApi:MaxVertices must be at least 2.` Diagnostic messages do not echo configured values or credentials. Defaults are also listed in `src/WeatherApi/appsettings.json`.
+
+| Setting | Default | Constraint / purpose |
+| --- | --- | --- |
+| MaxVertices | 10000 | At least 2; input geometry limit |
+| MaxSamples | 200 | At least 2; future sampling cap |
+| MaxSampleDistanceKm | 1 | Positive finite distance |
+| MaxSampleIntervalMinutes | 15 | Positive finite travel time |
+| ElevationBaseUrl | https://api.open-meteo.com/v1/elevation | Absolute HTTPS URL without embedded user credentials |
+| ForecastBaseUrl | https://api.open-meteo.com/v1/forecast | Absolute HTTPS URL without embedded user credentials |
+| WeatherModel | gfs_global | Nonempty model selector |
+| ApiKey | empty | Optional; provide through secrets/environment configuration |
+| ElevationBatchSize | 100 | 1–100 |
+| ForecastBatchSize | 2 | Positive; conservatively matches verified batching |
+| RequestTimeoutSeconds | 30 | Positive |
+| MaxConcurrency | 4 | Positive |
+| ElevationCacheMinutes | 1440 | Positive |
+| ForecastCacheMinutes | 30 | Positive |
+| ResultTtlMinutes | 60 | Positive |
+
+For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. These settings establish the contract; provider calls, caches, concurrency control, sampling, and result storage are not implemented yet. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
+
+## Verification
+
+Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. Existing host tests continue to verify `/health` and unknown routes.
