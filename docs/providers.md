@@ -1,6 +1,6 @@
 # Provider verification and decisions
 
-Verified on 2026-10-20. This is the step-2 integration spike; production adapters are still planned for steps 5–6 and 10.
+Verified on 2026-10-20. This records the step-2 integration spike. The [elevation adapter](elevation.md) is implemented in step 5; weather adapters remain planned for steps 6 and 10.
 
 ## Selected providers
 

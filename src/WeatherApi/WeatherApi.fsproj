@@ -9,6 +9,7 @@
     <Compile Include="Configuration.fs" />
     <Compile Include="Contracts.fs" />
     <Compile Include="Route.fs" />
+    <Compile Include="Elevation.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

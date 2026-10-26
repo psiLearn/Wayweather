@@ -160,11 +160,13 @@ Calculation details and limitations: [docs/routes.md](docs/routes.md).
 
 ### Step 5 — Implement terrain elevation enrichment
 
-- [ ] Add an elevation provider interface and a typed HttpClient adapter in `Elevation.fs`.
-- [ ] Split requests into supported batch sizes and preserve original sample order when combining responses.
-- [ ] Validate response lengths and values; represent missing elevation explicitly and attach provenance.
-- [ ] Pass cancellation tokens through every upstream call and distinguish timeouts from caller cancellation.
-- [ ] Test batching boundaries, response/sample alignment, missing values, malformed responses, and cancellation using a fake HTTP handler.
+- [x] Add an elevation provider interface and a typed HttpClient adapter in `Elevation.fs`.
+- [x] Split requests into supported batch sizes and preserve original sample order when combining responses.
+- [x] Validate response lengths and values; represent missing elevation explicitly and attach provenance.
+- [x] Pass cancellation tokens through every upstream call and distinguish timeouts from caller cancellation.
+- [x] Test batching boundaries, response/sample alignment, missing values, malformed responses, and cancellation using a fake HTTP handler.
+
+Adapter behavior and verification: [docs/elevation.md](docs/elevation.md).
 
 **Done when:** every timed route sample has either an attributed elevation or an explicit missing-elevation flag.
 

@@ -51,13 +51,13 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | ApiKey | empty | Optional; provide through secrets/environment configuration |
 | ElevationBatchSize | 100 | 1–100 |
 | ForecastBatchSize | 2 | Positive; conservatively matches verified batching |
-| RequestTimeoutSeconds | 30 | Positive |
+| RequestTimeoutSeconds | 30 | 1–4,294,967 seconds; bounded by the cancellation timer |
 | MaxConcurrency | 4 | Positive |
 | ElevationCacheMinutes | 1440 | Positive |
 | ForecastCacheMinutes | 30 | Positive |
 | ResultTtlMinutes | 60 | Positive |
 
-For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. Provider calls, caches, concurrency control, and result storage are not implemented yet. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
+For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. The [elevation adapter](elevation.md) consumes the elevation URL, batch size, API key, and timeout. Weather retrieval, caches, concurrency control, and result storage are not implemented yet. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
 
 ## Verification
 

@@ -1,6 +1,6 @@
 # WeatherApp
 
-F# / Giraffe route weather API. The initial host, provider verification, domain/JSON contracts, and timed route calculation are complete; weather integration is planned in [PLAN.md](PLAN.md). See [provider decisions](docs/providers.md), [contracts and configuration](docs/contracts.md), and [route calculation](docs/routes.md) for details. Forecast endpoints are not exposed yet.
+F# / Giraffe route weather API. The host, provider verification, contracts, timed route calculation, and terrain elevation adapter are complete; weather integration is planned in [PLAN.md](PLAN.md). See [provider decisions](docs/providers.md), [contracts](docs/contracts.md), [route calculation](docs/routes.md), and [terrain enrichment](docs/elevation.md). Forecast endpoints are not exposed yet.
 
 Requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`).
 

@@ -23,6 +23,9 @@ type WeatherApiOptions() =
     member val ResultTtlMinutes = 60 with get, set
 
 module Configuration =
+    // CancelAfter supports at most UInt32.MaxValue - 1 milliseconds.
+    let maxRequestTimeoutSeconds = 4294967
+    let validRequestTimeout seconds = seconds >= 1 && seconds <= maxRequestTimeoutSeconds
     let private positive value = Double.IsFinite value && value > 0.0
     let private httpsUrl value =
         match Uri.TryCreate(value, UriKind.Absolute) with
@@ -41,7 +44,7 @@ module Configuration =
             "ElevationBatchSize", options.ElevationBatchSize > 0 && options.ElevationBatchSize <= 100, "must be between 1 and 100."
             "ForecastBatchSize", options.ForecastBatchSize > 0, "must be positive."
             "MaxConcurrency", options.MaxConcurrency > 0, "must be positive."
-            "RequestTimeoutSeconds", options.RequestTimeoutSeconds > 0, "must be positive."
+            "RequestTimeoutSeconds", validRequestTimeout options.RequestTimeoutSeconds, $"must be between 1 and {maxRequestTimeoutSeconds}."
             "ElevationCacheMinutes", options.ElevationCacheMinutes > 0, "must be positive."
             "ForecastCacheMinutes", options.ForecastCacheMinutes > 0, "must be positive."
             "ResultTtlMinutes", options.ResultTtlMinutes > 0, "must be positive."

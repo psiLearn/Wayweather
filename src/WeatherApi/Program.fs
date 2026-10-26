@@ -14,6 +14,8 @@ let createApp (args: string array) =
         .ValidateOnStart() |> ignore
     builder.Services.AddSingleton<Json.ISerializer>(
         Json.Serializer(Contracts.jsonOptions)) |> ignore
+    builder.Services.AddHttpClient<Elevation.IElevationProvider, Elevation.OpenMeteoElevationProvider>(
+        fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     let app = builder.Build()
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}

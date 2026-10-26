@@ -1,6 +1,6 @@
 # Route calculation (step 4)
 
-`Route.create options request` returns `Result<Route.TimedRoute, Domain.AppError>` without HTTP, clocks, or provider access. Obtain immutable options using `Route.samplingOptions weatherApiOptions`. Results contain total horizontal distance, elapsed seconds, and ordered timed samples. Terrain elevations remain `None` until step 5.
+`Route.create options request` returns `Result<Route.TimedRoute, Domain.AppError>` without HTTP, clocks, or provider access. Obtain immutable options using `Route.samplingOptions weatherApiOptions`. Results contain total horizontal distance, elapsed seconds, and ordered timed samples. Terrain elevations remain `None` in route output; pass the samples to the [elevation adapter](elevation.md) for enrichment.
 
 ## Geometry
 
@@ -30,7 +30,7 @@ Each arrival is departure UTC plus cumulative kilometres divided by speed, conve
 
 Invalid speed, coordinates, vertex/sample counts, settings, ambiguous segments, and unrepresentable arrival times produce typed `Validation` errors. Sampling limits are checked before timestamp range, so a very slow route can fail the sample cap first. Departure offsets normalize to UTC. No calculation depends on the current date or local timezone.
 
-The standalone `Route.distance` helper expects valid coordinates; `Route.create` validates its input. Forecast HTTP endpoints, coverage checks, terrain enrichment, weather retrieval, and chart rendering remain later steps.
+The standalone `Route.distance` helper expects valid coordinates; `Route.create` validates its input. Terrain enrichment is a separate adapter. Forecast HTTP endpoints, coverage checks, weather retrieval, and chart rendering remain later steps.
 
 ## Verification
 
