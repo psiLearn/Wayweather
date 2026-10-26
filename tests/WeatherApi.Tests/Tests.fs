@@ -7,6 +7,7 @@ open System.IO
 open System.Threading
 open System.Threading.Tasks
 open System.Text.Json
+open System.Xml.Linq
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Options
 open Xunit
@@ -109,12 +110,19 @@ let ``POST creates a forecast that GET retrieves`` () = task {
     let id = document.RootElement.GetProperty("id").GetString()
     Assert.Equal(created.Headers.Location.OriginalString, $"/api/v1/route-forecasts/{id}")
     Assert.Equal(created.Headers.Location.OriginalString, document.RootElement.GetProperty("resultUrl").GetString())
-    Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("meteogramUrl").ValueKind)
+    let chartUrl = document.RootElement.GetProperty("meteogramUrl").GetString()
+    Assert.Equal($"/api/v1/route-forecasts/{id}/meteogram.svg", chartUrl)
     use! retrieved = client.GetAsync created.Headers.Location
     Assert.Equal(HttpStatusCode.OK, retrieved.StatusCode)
     let! retrievedBody = retrieved.Content.ReadAsStringAsync()
     use retrievedDocument = JsonDocument.Parse retrievedBody
     Assert.Equal(id, retrievedDocument.RootElement.GetProperty("id").GetString())
+    use! chart = client.GetAsync chartUrl
+    Assert.Equal(HttpStatusCode.OK, chart.StatusCode)
+    Assert.Equal("image/svg+xml", chart.Content.Headers.ContentType.MediaType)
+    let! svg = chart.Content.ReadAsStringAsync()
+    let chartDocument = XDocument.Parse svg
+    Assert.Equal("svg", chartDocument.Root.Name.LocalName)
 }
 
 [<Fact>]
@@ -169,6 +177,8 @@ let ``unknown forecast IDs are returned as not found`` () = task {
     use! response = client.GetAsync($"/api/v1/route-forecasts/{Guid.NewGuid():D}")
     Assert.Equal(HttpStatusCode.NotFound, response.StatusCode)
     Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType)
+    use! chart = client.GetAsync($"/api/v1/route-forecasts/{Guid.NewGuid():D}/meteogram.svg")
+    Assert.Equal(HttpStatusCode.NotFound, chart.StatusCode)
 }
 
 [<Fact>]

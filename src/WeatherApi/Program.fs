@@ -26,6 +26,7 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}
         POST >=> route "/api/v1/route-forecasts" >=> HttpHandlers.createForecast
+        GET >=> routef "/api/v1/route-forecasts/%s/meteogram.svg" HttpHandlers.getMeteogram
         GET >=> routef "/api/v1/route-forecasts/%s" HttpHandlers.getForecast
         setStatusCode 404 >=> json {| Error = "Not found" |}
     ])

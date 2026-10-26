@@ -1,0 +1,147 @@
+module WeatherApi.MeteogramTests
+
+open System
+open System.Xml.Linq
+open Xunit
+open WeatherApi.Domain
+
+let private departure = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
+
+let private sample index : ForecastSample =
+    {
+        RouteSample = {
+            Position = { Latitude = 52.52 + float index * 0.001; Longitude = 13.405 + float index * 0.001 }
+            Distance = float index * 0.5<km>
+            ArrivalUtc = departure.AddMinutes(float index * 15.0)
+            TerrainElevation = Some(float (10 + index) * 1.0<m>)
+        }
+        Surface = {
+            TemperatureC = Some(float (5 + index))
+            ApparentTemperatureC = Some(float (4 + index))
+            PrecipitationMm = Some 1.2
+            PrecipitationProbabilityPercent = Some(float (25 + index * 10))
+            PrecipitationIntervalStartUtc = Some departure
+            PrecipitationIntervalEndUtc = Some(departure.AddHours 1.0)
+            WindSpeed = Some(float (2 + index) * 1.0<m/s>)
+            WindDirectionDegrees = Some 180.0
+            WindGusts = Some(float (4 + index) * 1.0<m/s>)
+            WeatherCode = Some 3
+        }
+        VerticalProfile = None
+        QualityFlags = []
+    }
+
+let private forecast samples : Forecast =
+    {
+        Id = Guid.NewGuid()
+        Distance = 1.0<km>
+        Duration = 1800.0<s>
+        Samples = samples
+        Metadata = {
+            Provider = "provider <unsafe>"
+            Model = "model & run"
+            RetrievedAtUtc = departure
+            ModelRunUtc = None
+            ElevationSource = "DEM source"
+            HeightReference = "EGM2008"
+            Attribution = ["Open & Meteo <data>"]
+        }
+        ExpiresAtUtc = departure.AddHours 1.0
+    }
+
+let private descendants name (document: XDocument) =
+    document.Root.Descendants(XName.Get(name, "http://www.w3.org/2000/svg")) |> Seq.toArray
+
+[<Fact>]
+let ``renderer produces escaped SVG with source metadata and plotted profile values`` () =
+    let document = Meteogram.render (forecast [sample 0; sample 1; sample 2]) |> XDocument.Parse
+    let serialized = document.ToString(SaveOptions.DisableFormatting)
+
+    Assert.Equal("svg", document.Root.Name.LocalName)
+    Assert.Contains("provider &lt;unsafe&gt;", serialized)
+    Assert.Contains("Open &amp; Meteo &lt;data&gt;", serialized)
+    Assert.Equal(3, descendants "circle" document |> Array.filter (fun point -> point.Attribute(XName.Get "data-series").Value = "Temperature") |> Array.length)
+    Assert.Contains(descendants "circle" document, fun point ->
+        point.Attribute(XName.Get "data-series").Value = "Temperature"
+        && point.Attribute(XName.Get "data-value").Value = "5")
+
+[<Fact>]
+let ``renderer keeps constant ranges finite and represents missing values as gaps`` () =
+    let samples = [
+        { sample 0 with Surface = { (sample 0).Surface with TemperatureC = Some 5.0 } }
+        { sample 1 with Surface = { (sample 1).Surface with TemperatureC = Some 5.0 } }
+        { sample 2 with Surface = { (sample 2).Surface with TemperatureC = Some 5.0 } }
+    ]
+    let svg = Meteogram.render (forecast samples)
+    let document = svg |> XDocument.Parse
+    let temperaturePoints =
+        descendants "circle" document
+        |> Array.filter (fun point -> point.Attribute(XName.Get "data-series").Value = "Temperature")
+    Assert.Equal(1, temperaturePoints |> Array.map (fun point -> point.Attribute(XName.Get "cy").Value) |> Array.distinct |> Array.length)
+    Assert.DoesNotContain("NaN", svg)
+    Assert.DoesNotContain("Infinity", svg)
+
+    let gapSamples = [
+        { sample 0 with Surface = { (sample 0).Surface with TemperatureC = Some 5.0 } }
+        { sample 1 with Surface = { (sample 1).Surface with TemperatureC = None } }
+        { sample 2 with Surface = { (sample 2).Surface with TemperatureC = Some 7.0 } }
+    ]
+    let gapDocument = Meteogram.render (forecast gapSamples) |> XDocument.Parse
+    let temperatureSegments =
+        descendants "line" gapDocument
+        |> Array.filter (fun segment ->
+            match segment.Attribute(XName.Get "data-series") with
+            | null -> false
+            | attribute -> attribute.Value = "Temperature")
+    Assert.Empty temperatureSegments
+
+[<Fact>]
+let ``renderer draws a shared precipitation interval only once`` () =
+    let document = Meteogram.render (forecast [sample 0; sample 1; sample 2]) |> XDocument.Parse
+    let precipitationBars =
+        descendants "rect" document
+        |> Array.filter (fun bar ->
+            match bar.Attribute(XName.Get "data-series") with
+            | null -> false
+            | attribute -> attribute.Value = "precipitation")
+    Assert.Single precipitationBars |> ignore
+
+[<Fact>]
+let ``renderer limits arrival and distance labels on dense routes`` () =
+    let samples = [0 .. 20] |> List.map sample
+    let document = Meteogram.render (forecast samples) |> XDocument.Parse
+    let labels =
+        descendants "text" document
+        |> Array.filter (fun node ->
+            match node.Attribute(XName.Get "data-axis-label") with
+            | null -> false
+            | attribute -> attribute.Value = "arrival-distance")
+    Assert.Equal(6, labels.Length)
+
+[<Fact>]
+let ``renderer keeps endpoint labels and series legends separated`` () =
+    let document = Meteogram.render (forecast [sample 0; sample 1; sample 2]) |> XDocument.Parse
+    let axisLabels =
+        descendants "text" document
+        |> Array.filter (fun node ->
+            match node.Attribute(XName.Get "data-axis-label") with
+            | null -> false
+            | attribute -> attribute.Value = "arrival-distance")
+    Assert.Equal("start", axisLabels[0].Attribute(XName.Get "text-anchor").Value)
+    Assert.Equal("end", axisLabels[axisLabels.Length - 1].Attribute(XName.Get "text-anchor").Value)
+
+    let legendY title =
+        descendants "text" document
+        |> Array.find (fun node -> node.Value = title)
+        |> fun node -> Double.Parse(node.Attribute(XName.Get "y").Value, Globalization.CultureInfo.InvariantCulture)
+
+    Assert.True(legendY "Apparent temperature" > legendY "Temperature")
+    Assert.True(legendY "Gusts" > legendY "Wind speed")
+
+[<Fact>]
+let ``renderer handles a one point route without invalid coordinates`` () =
+    let svg = Meteogram.render (forecast [sample 0])
+    let document = XDocument.Parse svg
+    Assert.Equal(1, descendants "text" document |> Array.filter (fun node -> node.Attribute(XName.Get "data-axis-label") <> null) |> Array.length)
+    Assert.DoesNotContain("NaN", svg)
+    Assert.DoesNotContain("Infinity", svg)

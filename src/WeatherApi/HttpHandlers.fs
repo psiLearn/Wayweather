@@ -77,3 +77,17 @@ module HttpHandlers =
                 | None -> return! errorResponse (ResultNotFound forecastId) next context
                 | Some forecast -> return! json (Contracts.toResponse forecast) next context
         }
+
+    let getMeteogram (id: string) : HttpHandler =
+        fun next context -> task {
+            match Guid.TryParse id with
+            | false, _ -> return! errorResponse (ResultNotFound Guid.Empty) next context
+            | true, forecastId ->
+                let store = context.RequestServices.GetRequiredService<IForecastStore>()
+                match store.TryGet forecastId with
+                | None -> return! errorResponse (ResultNotFound forecastId) next context
+                | Some forecast ->
+                    context.Response.ContentType <- "image/svg+xml; charset=utf-8"
+                    do! context.Response.WriteAsync(Meteogram.render forecast, context.RequestAborted)
+                    return Some context
+        }

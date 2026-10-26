@@ -13,6 +13,7 @@
     <Compile Include="InterpolationTests.fs" />
     <Compile Include="ForecastServiceTests.fs" />
     <Compile Include="ForecastStoreTests.fs" />
+    <Compile Include="MeteogramTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 

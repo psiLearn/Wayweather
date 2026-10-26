@@ -217,5 +217,5 @@ module Contracts =
                 }
             ExpiresAtUtc = forecast.ExpiresAtUtc.ToUniversalTime()
             ResultUrl = $"/api/v1/route-forecasts/{forecast.Id:D}"
-            MeteogramUrl = null
+            MeteogramUrl = $"/api/v1/route-forecasts/{forecast.Id:D}/meteogram.svg"
         }

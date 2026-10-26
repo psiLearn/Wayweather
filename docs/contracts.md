@@ -28,7 +28,7 @@ Malformed JSON and incompatible property types produce `MalformedJson`. Missing 
 
 ## Response types
 
-`ForecastResponseDto` defines `id`, `resultUrl`, `totalDistanceKm`, `durationSeconds`, `samples`, `metadata`, `expiresAtUtc`, and `meteogramUrl`. Creation returns HTTP 201 and a `Location` header containing the same retrieval URL. `meteogramUrl` is null until chart generation exists. IDs are UUID strings. Timestamps serialize as ISO 8601 and are normalized to UTC.
+`ForecastResponseDto` defines `id`, `resultUrl`, `totalDistanceKm`, `durationSeconds`, `samples`, `metadata`, `expiresAtUtc`, and `meteogramUrl`. Creation returns HTTP 201 and a `Location` header containing the same retrieval URL. `meteogramUrl` points to `GET /api/v1/route-forecasts/{id}/meteogram.svg`, which returns `image/svg+xml`. IDs are UUID strings. Timestamps serialize as ISO 8601 and are normalized to UTC.
 
 Each sample carries `latitude`, `longitude`, `terrainElevationM`, `distanceKm`, `arrivalUtc`, `surface`, `verticalProfile`, and `qualityFlags`. Missing numeric weather/elevation values serialize as JSON `null`, never zero. A null vertical profile means absent/unavailable; an empty array means no levels. Surface is an object whose individual measurements can be null. Quality flag wire names are `missingElevation`, `missingWeather`, `belowTerrain`, `outsideVerticalCoverage`, and `approximateHeightReference`.
 
@@ -63,4 +63,6 @@ For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environm
 
 ## Verification
 
-Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. HTTP integration tests exercise POST creation and GET retrieval with fixture-backed providers, invalid input ProblemDetails, unknown and expired IDs, upstream failure mapping, provider-side cancellation, `/health`, and unknown routes.
+The [meteogram](meteogram.md) is rendered from the stored forecast, with aligned surface panels, UTC arrival labels, distance labels, and provider attribution.
+
+Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. HTTP integration tests exercise POST creation, GET retrieval, and SVG retrieval with fixture-backed providers, invalid input ProblemDetails, unknown and expired IDs, upstream failure mapping, provider-side cancellation, `/health`, and unknown routes. Renderer tests parse the SVG as XML and verify profile values, missing-data gaps, constant ranges, escaped metadata, and unique precipitation intervals.

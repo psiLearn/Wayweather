@@ -37,7 +37,7 @@ Use POST for route-sized inputs. GET retrieves previously calculated results.
 | --- | --- |
 | `POST /api/v1/route-forecasts` | Calculate and store a short-lived result; return JSON with an ID and retrieval URL (chart URL added with SVG support) |
 | `GET /api/v1/route-forecasts/{id}` | Retrieve route positions, heights, arrival times, weather, and metadata |
-| `GET /api/v1/route-forecasts/{id}/meteogram.svg` | Return an SVG meteogram |
+| `GET /api/v1/route-forecasts/{id}/meteogram.svg` | Return an `image/svg+xml` meteogram |
 | `GET /health` | Report service health |
 
 Example request:
@@ -209,12 +209,13 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 ### Step 9 — Render the surface meteogram
 
-- [ ] Implement SVG generation in `Meteogram.fs` using the stored forecast result as the single data source.
-- [ ] Draw aligned temperature, precipitation, wind, and terrain panels with arrival-time and distance labels.
-- [ ] Handle constant-value ranges, missing data, short routes, and dense labels; escape all text included in SVG.
-- [ ] Implement `GET /api/v1/route-forecasts/{id}/meteogram.svg` with `image/svg+xml` content type.
-- [ ] Add units, model/source attribution, timezone, speed, and departure to the image.
-- [ ] Verify SVG is well-formed, plotted values match the profile, and representative charts render legibly in a browser.
+- [x] Implement SVG generation in `Meteogram.fs` using the stored forecast result as the single data source.
+- [x] Draw aligned temperature, precipitation, wind, and terrain panels with arrival-time and distance labels.
+- [x] Handle constant-value ranges, missing data, short routes, and dense labels; escape all text included in SVG.
+- [x] Implement `GET /api/v1/route-forecasts/{id}/meteogram.svg` with `image/svg+xml` content type.
+- [x] Add units, model/source attribution, timezone, speed, and departure to the image.
+- [x] Verify the SVG is well-formed and plotted values match the profile with automated tests.
+- [x] Render a representative chart in headless Microsoft Edge and verify that legends and endpoint labels remain readable.
 
 **Done when:** the API provides a usable surface meteogram for a timed route. This is the first usable release.
 
