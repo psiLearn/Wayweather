@@ -1,6 +1,6 @@
 # Provider verification and decisions
 
-Verified on 2026-10-20. This records the step-2 integration spike. The [elevation adapter](elevation.md) is implemented in step 5; weather adapters remain planned for steps 6 and 10.
+Verified on 2026-10-20. This records the step-2 integration spike. The [elevation adapter](elevation.md) is implemented in step 5; the [surface weather adapter](weather.md) is implemented in step 6, while pressure-level integration remains planned for step 10.
 
 ## Selected providers
 
@@ -27,7 +27,7 @@ These are sampled coordinate elevations, not exact summit or city reference elev
 - `surface.json`: two location responses, each with three timestamps and temperature, apparent temperature, precipitation, precipitation probability, wind speed/direction, and gusts.
 - `pressure-levels.json`: two locations, three timestamps, and temperature, relative humidity, wind speed/direction, geopotential height, and cloud cover at **1000, 925, 850, 700, 500, and 300 hPa**. These are the verified initial levels, not an exhaustive list of provider capabilities.
 
-Both forecasts cover 2026-10-20 21:00–23:00 UTC. Timestamps lack a trailing `Z`, but `utc_offset_seconds` is zero and timezone is GMT. Parse them explicitly as UTC, never as local machine time. Returned units are Celsius, m/s, degrees, mm, percent, and metres as appropriate.
+Both forecasts cover 2026-10-20 21:00â€“23:00 UTC. Timestamps lack a trailing `Z`, but `utc_offset_seconds` is zero and timezone is GMT. Parse them explicitly as UTC, never as local machine time. Returned units are Celsius, m/s, degrees, mm, percent, and metres as appropriate.
 
 No null weather values occurred in these captures. That does not guarantee future availability: adapters must retain nullable values, validate array lengths, and avoid interpolation across missing brackets. Cloud data was present at every requested level; make shading optional when missing.
 

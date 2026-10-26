@@ -172,12 +172,14 @@ Adapter behavior and verification: [docs/elevation.md](docs/elevation.md).
 
 ### Step 6 — Implement surface weather retrieval
 
-- [ ] Add weather provider interfaces and provider DTOs in `Weather.fs`.
-- [ ] Query temperature, apparent temperature, precipitation, precipitation probability, wind speed/direction, and gusts where supported.
-- [ ] Request sufficient surrounding forecast timestamps for every arrival, including interpolation at the last route point.
-- [ ] Normalize provider units and timestamps into domain types; retain accumulation periods and model metadata.
-- [ ] Reject journeys outside actual returned forecast coverage; do not silently clamp arrival times.
-- [ ] Test multiple-location responses, missing optional variables, timestamp alignment, unit conversion, and uncovered arrivals with saved fixtures.
+- [x] Add weather provider interfaces and provider DTOs in `Weather.fs`.
+- [x] Query temperature, apparent temperature, precipitation, precipitation probability, wind speed/direction, and gusts where supported.
+- [x] Request sufficient surrounding forecast timestamps for every arrival, including interpolation at the last route point.
+- [x] Normalize provider units and timestamps into domain types; retain accumulation periods and model metadata.
+- [x] Reject journeys outside actual returned forecast coverage; do not silently clamp arrival times.
+- [x] Test multiple-location responses, missing optional variables, timestamp alignment, unit conversion, and uncovered arrivals with saved fixtures.
+
+Adapter behavior and verification: [docs/weather.md](docs/weather.md).
 
 **Done when:** samples have normalized weather series covering their arrival times, or a clear coverage error.
 

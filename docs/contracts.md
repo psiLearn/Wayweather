@@ -13,14 +13,14 @@
 }
 ```
 
-The date is illustrative. Forecast coverage validation comes with the weather adapter.
+The date is illustrative. The weather adapter validates coverage against the returned forecast series.
 
 - `path`, `departureTime`, and `averageSpeedKmh` are required. An omitted `includeVerticalProfile` defaults to false.
 - Coordinates contain exactly two JSON numbers in **longitude, latitude** order. Altitude coordinates are deliberately unsupported in this ground-route contract; elevation will come from the provider.
 - Longitude is within [-180, 180], latitude within [-90, 90]. All coordinates and speeds must be finite; speed must be positive.
 - At least two geographically distinct positions are required. +180 and -180 on the same latitude denote the same point, as do different longitudes at a pole. Consecutive duplicates elsewhere are accepted for later route normalization.
-- Departure uses `yyyy-MM-ddTHH:mm:ss`, optional 1–7 fractional digits, and either uppercase `Z` or an explicit `+HH:mm`/`-HH:mm` offset. Validation rejects impossible dates and normalizes to UTC.
-- The vertex count is bounded before conversion. The separate [route calculation](routes.md) enforces sampling limits; forecast-horizon checks will be added with weather integration.
+- Departure uses `yyyy-MM-ddTHH:mm:ss`, optional 1â€“7 fractional digits, and either uppercase `Z` or an explicit `+HH:mm`/`-HH:mm` offset. Validation rejects impossible dates and normalizes to UTC.
+- The vertex count is bounded before conversion. The separate [route calculation](routes.md) enforces sampling limits; the [weather adapter](weather.md) checks actual returned arrival coverage.
 - JSON uses shared web defaults: camelCase output and case-insensitive property matching on input. Numeric strings are rejected. Unknown properties are ignored.
 
 Malformed JSON and incompatible property types produce `MalformedJson`. Missing values or invalid domain values produce `Validation` with field-specific issues. Additional domain cases cover missing forecast coverage, provider failure, provider timeout, and unknown result IDs. HTTP error mapping is planned for step 8.
@@ -49,15 +49,15 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | ForecastBaseUrl | https://api.open-meteo.com/v1/forecast | Absolute HTTPS URL without embedded user credentials |
 | WeatherModel | gfs_global | Nonempty model selector |
 | ApiKey | empty | Optional; provide through secrets/environment configuration |
-| ElevationBatchSize | 100 | 1–100 |
+| ElevationBatchSize | 100 | 1â€“100 |
 | ForecastBatchSize | 2 | Positive; conservatively matches verified batching |
-| RequestTimeoutSeconds | 30 | 1–4,294,967 seconds; bounded by the cancellation timer |
+| RequestTimeoutSeconds | 30 | 1â€“4,294,967 seconds; bounded by the cancellation timer |
 | MaxConcurrency | 4 | Positive |
 | ElevationCacheMinutes | 1440 | Positive |
 | ForecastCacheMinutes | 30 | Positive |
 | ResultTtlMinutes | 60 | Positive |
 
-For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. The [elevation adapter](elevation.md) consumes the elevation URL, batch size, API key, and timeout. Weather retrieval, caches, concurrency control, and result storage are not implemented yet. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
+For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. The [elevation adapter](elevation.md) consumes the elevation URL, batch size, API key, and timeout. The [weather adapter](weather.md) consumes forecast URL/model, batch size, API key, and timeout. Caches, concurrency control, and result storage are not implemented yet. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
 
 ## Verification
 

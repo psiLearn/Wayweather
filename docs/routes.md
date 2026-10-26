@@ -30,7 +30,7 @@ Each arrival is departure UTC plus cumulative kilometres divided by speed, conve
 
 Invalid speed, coordinates, vertex/sample counts, settings, ambiguous segments, and unrepresentable arrival times produce typed `Validation` errors. Sampling limits are checked before timestamp range, so a very slow route can fail the sample cap first. Departure offsets normalize to UTC. No calculation depends on the current date or local timezone.
 
-The standalone `Route.distance` helper expects valid coordinates; `Route.create` validates its input. Terrain enrichment is a separate adapter. Forecast HTTP endpoints, coverage checks, weather retrieval, and chart rendering remain later steps.
+The standalone `Route.distance` helper expects valid coordinates; `Route.create` validates its input. Terrain enrichment is a separate adapter. The [weather adapter](weather.md) retrieves hourly series and checks arrival coverage. Forecast HTTP endpoints, interpolation, and chart rendering remain later steps.
 
 ## Verification
 

@@ -1,0 +1,35 @@
+# Surface weather retrieval (step 6)
+
+`Weather.IWeatherProvider.GetSurface(samples, cancellationToken)` retrieves normalized hourly series for timed samples. The host registers a typed `OpenMeteoWeatherProvider`. This is a service boundary; forecast HTTP endpoints and interpolation are not implemented yet.
+
+## Requests and coverage
+
+Requests use `ForecastBaseUrl`, `WeatherModel`, `ForecastBatchSize`, `ApiKey`, and the shared timeout limits. Batches run sequentially in input order. Empty input makes no request. Invalid settings or coordinates produce validation errors before network access.
+
+Each batch requests from the earliest arrival rounded down to the hour through one hour after the latest arrival's hour. Coordinates remain in input order. Requests specify UTC, Celsius, m/s, and mm. When every sample in a batch has terrain elevation, those heights are sent for downscaling. Otherwise the elevation parameter is omitted and the provider's default DEM applies to the entire batch; returned forecast elevation is preserved separately from route terrain.
+
+The seven requested variables are temperature, apparent temperature, precipitation, precipitation probability, wind speed, direction, and gusts. The selected model must support the requested variable names. GFS global is the verified default. Provider semantics for request time ranges, elevation downscaling, and hourly fields are documented in the [Open-Meteo API](https://open-meteo.com/en/docs/gfs-api).
+
+A successful `SurfaceSeries` has a private representation and can only be created after validating arrival coverage. Its `Sample`, `Hours`, and `Metadata` members expose immutable domain values. A sample needs either a temperature value exactly at arrival or two adjacent hourly temperature values bracketing arrival. Null temperature at a required bracket or an arrival outside the returned series produces `MissingCoverage`. Values are never clamped or extrapolated.
+
+This check uses actual response data rather than assuming a fixed model horizon. An upstream HTTP rejection, including a rejected date range, is `ProviderUnavailable`; the adapter does not guess its cause from an error string. It does not consult wall-clock time to classify historical fixtures or silently substitute an archive provider.
+
+## Parsing and normalization
+
+Single-location JSON objects and multiple-location arrays are accepted. Location count must match the request; supplied `location_id` values must match zero-based batch order. Responses without IDs rely on the provider's positional ordering. Returned grid coordinates do not replace requested route positions.
+
+Timestamps must use ISO 8601 minute precision, a zero UTC offset, and an ordered hourly sequence without gaps or duplicates. Arrays must align with those timestamps. An absent optional measurement column becomes `None` at each hour; explicit null measurements remain `None`. Temperature is required. Missing units on a present column, unknown units, nonfinite values, malformed JSON, and incorrect shapes are provider errors.
+
+Normalization supports Celsius/Fahrenheit, m/s/km/h/mph/knots, mm/inches, percentages, and degree directions. Output uses Celsius, m/s, mm, percent, and degrees. No wind or temporal interpolation occurs here. Hourly precipitation retains the preceding one-hour accumulation interval; absent precipitation has no interval. Probability remains an ensemble-derived value rather than a rainfall amount.
+
+Metadata includes the configured model, retrieval UTC time, returned grid position, forecast elevation, and attribution. Model-run time remains `None` because these responses do not provide it. Forecast elevation describes the provider's downscaling elevation, not necessarily the native grid terrain. Attribution names GFS/GEFS for the verified default; alternative model configuration uses a generic model label and needs provider-specific attribution review.
+
+## Failures and cancellation
+
+Caller cancellation propagates as `OperationCanceledException`; request deadlines become `ProviderTimeout`. The token is passed to both sending and body reading. HTTP and transport failures become `ProviderUnavailable`. A failed batch aborts the operation without exposing partial success. Credentials and raw provider error bodies are not included in typed errors.
+
+Timeouts apply per batch, including body reading. An overall operation deadline can be supplied through the caller token. Caching, retries, parallelism, and HTTP error mapping are later work.
+
+## Verification
+
+`dotnet test -c Release` runs the normal suite plus fixture-based weather tests. The saved `Fixtures/surface.json` is copied to the test output directory. Tests cover multiple and single locations, request coordinates and forecast range, ordering, missing optional columns, null temperature brackets, exact endpoint coverage, out-of-range arrivals, timestamp alignment, unit conversion, malformed response structure, cancellation, HTTP failure, empty input, and host registration. No live calls or fixture refreshes are performed.

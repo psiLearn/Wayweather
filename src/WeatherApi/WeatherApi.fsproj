@@ -10,6 +10,7 @@
     <Compile Include="Contracts.fs" />
     <Compile Include="Route.fs" />
     <Compile Include="Elevation.fs" />
+    <Compile Include="Weather.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 
