@@ -48,6 +48,15 @@ type private FixtureHandler(surfaceBody: string, verticalBody: string) =
         let body = if query.Contains("temperature_1000hPa", StringComparison.Ordinal) then verticalBody else surfaceBody
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(body)))
 
+type private UnknownLengthContent(payload: byte array) =
+    inherit HttpContent()
+    override _.TryComputeLength(length: byref<int64>) =
+        length <- 0L
+        false
+    override _.SerializeToStreamAsync(stream, _) = stream.WriteAsync(payload, 0, payload.Length)
+    override _.SerializeToStreamAsync(stream, _, token) =
+        task { do! stream.WriteAsync(payload.AsMemory(), token) }
+
 type private BlockingElevationProvider(started: TaskCompletionSource<unit>, cancellationObserved: TaskCompletionSource<unit>) =
     interface Elevation.IElevationProvider with
         member _.Enrich(_, cancellationToken) = task {
@@ -189,6 +198,33 @@ let ``forecast POST maps malformed JSON to bad request`` () = task {
     use! response = client.PostAsync("/api/v1/route-forecasts", content)
     Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode)
     Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType)
+}
+
+[<Fact>]
+let ``forecast POST rejects streamed bodies above configured limit`` () = task {
+    let app = createApp [| "--urls"; "http://127.0.0.1:0" |]
+    use lifetime = app :> System.IAsyncDisposable
+    do! app.StartAsync()
+    use client = new HttpClient(BaseAddress = Uri(app.Urls |> Seq.exactlyOne))
+    use content = new UnknownLengthContent(Array.zeroCreate<byte> (1024 * 1024 + 1))
+    use! response = client.PostAsync("/api/v1/route-forecasts", content)
+    Assert.Equal(enum<HttpStatusCode> 413, response.StatusCode)
+    Assert.Equal("application/problem+json", response.Content.Headers.ContentType.MediaType)
+}
+
+[<Fact>]
+let ``forecast POST enforces configured per-client rate limit`` () = task {
+    let app = createApp [| "--urls"; "http://127.0.0.1:0"; "--WeatherApi:MaxRequestsPerMinute"; "1" |]
+    use lifetime = app :> System.IAsyncDisposable
+    do! app.StartAsync()
+    use client = new HttpClient(BaseAddress = Uri(app.Urls |> Seq.exactlyOne))
+    use firstContent = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+    use! first = client.PostAsync("/api/v1/route-forecasts", firstContent)
+    Assert.Equal(enum<HttpStatusCode> 422, first.StatusCode)
+    use secondContent = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+    use! second = client.PostAsync("/api/v1/route-forecasts", secondContent)
+    Assert.Equal(enum<HttpStatusCode> 429, second.StatusCode)
+    Assert.Equal("application/problem+json", second.Content.Headers.ContentType.MediaType)
 }
 
 [<Fact>]

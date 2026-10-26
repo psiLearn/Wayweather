@@ -7,6 +7,8 @@
   <ItemGroup>
     <Compile Include="Domain.fs" />
     <Compile Include="Configuration.fs" />
+    <Compile Include="Resilience.fs" />
+    <Compile Include="RateLimiter.fs" />
     <Compile Include="Contracts.fs" />
     <Compile Include="Route.fs" />
     <Compile Include="Elevation.fs" />

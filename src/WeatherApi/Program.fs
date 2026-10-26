@@ -1,9 +1,15 @@
 module WeatherApi.Program
 
 open Giraffe
+open System
 open Microsoft.AspNetCore.Builder
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Options
+open Microsoft.AspNetCore.Http.Features
+open Microsoft.AspNetCore.Http
+open System.Threading.Tasks
+open System.Net.Http
+open System.Diagnostics
 
 let createAppWithServices (args: string array) (configureServices: IServiceCollection -> unit) =
     let builder = WebApplication.CreateBuilder(args)
@@ -14,18 +20,63 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
         .ValidateOnStart() |> ignore
     builder.Services.AddSingleton<Json.ISerializer>(
         Json.Serializer(Contracts.jsonOptions)) |> ignore
-    builder.Services.AddHttpClient<Elevation.IElevationProvider, Elevation.OpenMeteoElevationProvider>(
-        fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
-    builder.Services.AddHttpClient<Weather.IWeatherProvider, Weather.OpenMeteoWeatherProvider>(
-        fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
+    builder.Services.AddSingleton<UpstreamGate>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        UpstreamGate options.MaxConcurrency) |> ignore
+    builder.Services.AddSingleton<BoundedAsyncCache<Result<float<Domain.m> option list, Domain.AppError>>>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        BoundedAsyncCache(options.MaxStoredResults, TimeSpan.FromMinutes(float options.ElevationCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
+    builder.Services.AddSingleton<BoundedAsyncCache<Result<string, Domain.AppError>>>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        BoundedAsyncCache(options.MaxStoredResults, TimeSpan.FromMinutes(float options.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
+    builder.Services.AddSingleton<ForecastRateLimiter>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        ForecastRateLimiter(options.MaxRequestsPerMinute, fun () -> DateTimeOffset.UtcNow)) |> ignore
+    builder.Services.AddHttpClient<Elevation.OpenMeteoElevationProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
+    builder.Services.AddTransient<Elevation.IElevationProvider>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>()
+        let client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(typeof<Elevation.OpenMeteoElevationProvider>.FullName)
+        ActivatorUtilities.CreateInstance<Elevation.OpenMeteoElevationProvider>(provider, client,
+            provider.GetRequiredService<UpstreamGate>(),
+            provider.GetRequiredService<BoundedAsyncCache<Result<float<Domain.m> option list, Domain.AppError>>>()) :> Elevation.IElevationProvider) |> ignore
+    builder.Services.AddHttpClient<Weather.OpenMeteoWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
+    builder.Services.AddTransient<Weather.IWeatherProvider>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>()
+        let client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+        ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
+            provider.GetRequiredService<UpstreamGate>(),
+            provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider) |> ignore
     builder.Services.AddSingleton<ForecastService.IClock, ForecastService.SystemClock>() |> ignore
     builder.Services.AddTransient<ForecastService.Environment>() |> ignore
-    builder.Services.AddSingleton<IForecastStore, InMemoryForecastStore>() |> ignore
+    builder.Services.AddSingleton<IForecastStore>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        ForecastStore.create (provider.GetRequiredService<ForecastService.IClock>()) options) |> ignore
     configureServices builder.Services
     let app = builder.Build()
+    app.Use(Func<HttpContext, RequestDelegate, Task>(fun context next -> task {
+        let limit = context.RequestServices.GetRequiredService<IOptions<WeatherApiOptions>>().Value.MaxRequestBodyBytes
+        let bodySizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>()
+        if not (isNull bodySizeFeature) && not bodySizeFeature.IsReadOnly then
+            let detectionAllowance = min 81920 (limit + 1)
+            bodySizeFeature.MaxRequestBodySize <- Nullable(int64 (limit + detectionAllowance))
+        context.Response.Headers["X-Correlation-ID"] <- context.TraceIdentifier
+        if context.Request.Path = PathString("/api/v1/route-forecasts") then
+            use activity = Telemetry.startRequest context.TraceIdentifier
+            if not (isNull activity) then activity.SetTag("http.method", context.Request.Method) |> ignore
+            let stopwatch = Diagnostics.Stopwatch.StartNew()
+            try do! next.Invoke context
+            finally Telemetry.requestDuration.Record stopwatch.Elapsed.TotalMilliseconds
+        else
+            do! next.Invoke context
+    })) |> ignore
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}
-        POST >=> route "/api/v1/route-forecasts" >=> HttpHandlers.createForecast
+        POST >=> route "/api/v1/route-forecasts" >=> (fun next context -> task {
+            let remoteAddress = context.Connection.RemoteIpAddress |> Option.ofObj |> Option.map string |> Option.defaultValue "unknown"
+            let limiter = context.RequestServices.GetRequiredService<ForecastRateLimiter>()
+            if limiter.TryAcquire remoteAddress then return! HttpHandlers.createForecast next context
+            else return! HttpHandlers.rateLimitExceeded next context
+        })
         GET >=> routef "/api/v1/route-forecasts/%s/meteogram.svg" HttpHandlers.getMeteogram
         GET >=> routef "/api/v1/route-forecasts/%s" HttpHandlers.getForecast
         setStatusCode 404 >=> json {| Error = "Not found" |}

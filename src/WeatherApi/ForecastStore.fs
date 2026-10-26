@@ -48,3 +48,7 @@ type InMemoryForecastStore(configured: IOptions<WeatherApiOptions>, clock: Forec
                 | true, forecast when forecast.ExpiresAtUtc > now -> Some forecast
                 | true, _ -> forecasts.Remove id |> ignore; None
                 | _ -> None)
+
+module ForecastStore =
+    let create (clock: ForecastService.IClock) (options: WeatherApiOptions) =
+        InMemoryForecastStore(Microsoft.Extensions.Options.Options.Create options, clock) :> IForecastStore

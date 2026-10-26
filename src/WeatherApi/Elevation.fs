@@ -60,26 +60,44 @@ module Elevation =
         builder.Query <- if String.IsNullOrEmpty builder.Query then query else builder.Query.TrimStart('?') + "&" + query
         builder.Uri
 
-    type OpenMeteoElevationProvider(client: HttpClient, configured: IOptions<WeatherApiOptions>) =
+    type OpenMeteoElevationProvider(client: HttpClient, configured: IOptions<WeatherApiOptions>, sharedGate: UpstreamGate, sharedCache: BoundedAsyncCache<Result<float<m> option list, AppError>>) =
         let options = configured.Value
-
+        let activeGate = sharedGate
+        let activeCache = sharedCache
         let fetchBatch samples (cancellationToken: CancellationToken) = task {
-            use deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
-            deadline.CancelAfter(TimeSpan.FromSeconds(float options.RequestTimeoutSeconds))
-            try
-                use request = new HttpRequestMessage(HttpMethod.Get, requestUri options samples)
-                use! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
-                if not response.IsSuccessStatusCode then return Error(unavailable ())
-                else
-                    let! body = response.Content.ReadAsStringAsync(deadline.Token)
-                    deadline.Token.ThrowIfCancellationRequested()
-                    return parseResponse samples.Length body
-            with
-            | :? OperationCanceledException when cancellationToken.IsCancellationRequested ->
-                return raise (OperationCanceledException(cancellationToken))
-            | :? OperationCanceledException -> return Error(ProviderTimeout "Elevation provider request timed out.")
-            | :? HttpRequestException -> return Error(ProviderUnavailable "Elevation provider could not be reached.")
+            let uri = requestUri options samples
+            let cacheKey = "elevation|" + uri.AbsoluteUri
+            let! cached: CacheValue<Result<float<m> option list, AppError>> =
+                activeCache.GetOrAdd(cacheKey, cancellationToken, fun token -> task {
+                    try
+                        let started = Diagnostics.Stopwatch.StartNew()
+                        try
+                            return! Upstream.execute activeGate options client
+                                (fun () -> new HttpRequestMessage(HttpMethod.Get, uri))
+                                (fun response deadlineToken -> task {
+                                    if not response.IsSuccessStatusCode then return Error(unavailable ())
+                                    else
+                                        let! body = response.Content.ReadAsStringAsync(deadlineToken)
+                                        return parseResponse samples.Length body
+                                }) token
+                        finally
+                            Telemetry.providerDuration.Record started.Elapsed.TotalMilliseconds
+                    with
+                    | :? OperationCanceledException when cancellationToken.IsCancellationRequested -> return raise (OperationCanceledException(cancellationToken))
+                    | :? OperationCanceledException -> return Error(ProviderTimeout "Elevation provider request timed out.")
+                    | :? TimeoutException -> return Error(ProviderTimeout "Elevation provider request timed out.")
+                    | :? HttpRequestException -> return Error(unavailable ())
+                    | _ -> return Error(ProviderUnavailable "Elevation provider could not be reached.") })
+            Telemetry.recordCache "elevation" (cached.Disposition <> CacheMiss)
+            let result = cached.Value
+            if Result.isError result then Telemetry.recordFailure "elevation"
+            return result
         }
+
+        new(client, configured) =
+            OpenMeteoElevationProvider(client, configured,
+                UpstreamGate configured.Value.MaxConcurrency,
+                BoundedAsyncCache<Result<float<m> option list, AppError>>(configured.Value.MaxStoredResults, TimeSpan.FromMinutes(float configured.Value.ElevationCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk))
 
         interface IElevationProvider with
             member _.Enrich(samples, cancellationToken) = task {

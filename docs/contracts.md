@@ -24,7 +24,7 @@ The date is illustrative. The weather adapter validates coverage against the ret
 - The vertex count is bounded before conversion. The separate [route calculation](routes.md) enforces sampling limits; the [weather adapter](weather.md) checks actual returned arrival coverage.
 - JSON uses shared web defaults: camelCase output and case-insensitive property matching on input. Numeric strings are rejected. Unknown properties are ignored.
 
-Malformed JSON and incompatible property types produce `MalformedJson`. Missing values or invalid domain values produce `Validation` with field-specific issues. Additional domain cases cover missing forecast coverage, provider failure, provider timeout, and unknown result IDs. HTTP failures use `application/problem+json` with `type`, `title`, `status`, `detail`, and an `errors` object for validation fields. Statuses are 400 for malformed JSON, 422 for validation or missing coverage, 404 for unknown/expired IDs, 502 for provider failures, and 504 for provider timeouts. Caller cancellation is propagated through the request token.
+Malformed JSON and incompatible property types produce `MalformedJson`. Missing values or invalid domain values produce `Validation` with field-specific issues. Additional domain cases cover missing forecast coverage, provider failure, provider timeout, and unknown result IDs. HTTP failures use `application/problem+json` with `type`, `title`, `status`, `detail`, and an `errors` object for validation fields. Statuses are 400 for malformed JSON, 413 for oversized request bodies, 422 for validation or missing coverage, 429 for rate limiting, 404 for unknown/expired IDs, 502 for provider failures, and 504 for provider timeouts. Caller cancellation is propagated through the request token.
 
 ## Response types
 
@@ -54,15 +54,18 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | ForecastBatchSize | 2 | Positive; conservatively matches verified batching |
 | RequestTimeoutSeconds | 30 | 1–4,294,967 seconds; bounded by the cancellation timer |
 | MaxConcurrency | 4 | Positive |
+| MaxRequestBodyBytes | 1048576 | 1–16 MiB; maximum JSON request body in bytes |
+| MaxRequestsPerMinute | 60 | Positive; fixed-window limit per client IP |
+| MaxRetryAttempts | 2 | 0–10 retries for transient provider failures |
 | ElevationCacheMinutes | 1440 | Positive |
 | ForecastCacheMinutes | 30 | Positive |
 | ResultTtlMinutes | 60 | Positive |
 | MaxStoredResults | 1000 | Positive; maximum active in-memory forecast count |
 
-For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. The [elevation adapter](elevation.md) consumes the elevation URL, batch size, API key, and timeout. The [weather adapter](weather.md) consumes forecast URL/model, batch size, API key, and timeout. The result store is process-local, bounded by `MaxStoredResults`, and expires results after `ResultTtlMinutes`; it removes expired entries on access/insertion and evicts the soonest-expiring entry when full. Restarting the process clears all results; multiple instances need a shared store. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
+For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. The host rejects request bodies exceeding `MaxRequestBodyBytes` (HTTP 413), limits requests per client IP (HTTP 429), and assigns an `X-Correlation-ID` to each request. Route parsing enforces vertex and sample bounds before provider work. The shared provider gate limits simultaneous upstream calls to `MaxConcurrency`. Provider data is held in separate bounded, process-local TTL caches: elevation keys include normalized provider URL, coordinates, and API key; forecast keys include URL, coordinates, model, variables, units, elevations, and hourly time range. Identical in-flight requests are coalesced. Transient HTTP 408, 429, and 5xx responses are retried at most `MaxRetryAttempts`, honoring `Retry-After` within each provider batch deadline; validation and other 4xx responses are not retried. Errors are not cached. The result store is process-local, bounded by `MaxStoredResults`, and expires results after `ResultTtlMinutes`; restart clears it and multiple instances need shared storage.
 
 ## Verification
 
 The [meteogram](meteogram.md) is rendered from the stored forecast, with aligned surface panels, UTC arrival labels, distance labels, provider attribution, and an atmospheric temperature cross-section when vertical data is available.
 
-Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. HTTP integration tests exercise POST creation, GET retrieval, and surface and vertical SVG retrieval with fixture-backed providers, invalid input ProblemDetails, unknown and expired IDs, upstream failure mapping, provider-side cancellation, `/health`, and unknown routes. Renderer tests parse the SVG as XML and verify surface and vertical values, terrain masking, missing-data gaps, constant ranges, escaped metadata, and unique precipitation intervals. Interpolation tests cover common-grid vertical and temporal interpolation, wind vectors, missing brackets and terrain, and height conversion.
+Run `dotnet test`. Tests cover valid input, request and route bounds, configuration validation, HTTP rate limiting, cache expiry/capacity/coalescing/cancellation, upstream 429 and transient retries/exhaustion, concurrency-gate cancellation, provider failure mapping and cancellation, POST/GET/SVG integration, and weather interpolation/renderer output.

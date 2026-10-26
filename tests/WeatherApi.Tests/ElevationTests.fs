@@ -112,7 +112,7 @@ let ``failure stops later batches without returning partial results`` () = task 
         calls <- calls + 1
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)))
     use client = new HttpClient(handler)
-    let options = WeatherApiOptions(ElevationBatchSize = 1)
+    let options = WeatherApiOptions(ElevationBatchSize = 1, MaxRetryAttempts = 0)
     let! result = (provider client options).Enrich([sample 0; sample 1], CancellationToken.None)
     Assert.Equal(1, calls)
     Assert.True(Result.isError result)

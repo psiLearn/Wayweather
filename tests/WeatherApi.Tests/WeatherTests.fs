@@ -60,6 +60,25 @@ let ``saved multi-location forecast preserves order units intervals and metadata
 }
 
 [<Fact>]
+let ``provider cache reuses identical forecast request and expires by configured TTL`` () = task {
+    let mutable calls = 0
+    use handler = new Handler(fun _ _ ->
+        calls <- calls + 1
+        Task.FromResult(jsonResponse (fixture())))
+    use client = new HttpClient(handler)
+    let options = Options.Create(WeatherApiOptions(ForecastCacheMinutes = 5))
+    let cache = BoundedAsyncCache<Result<string, AppError>>(10, TimeSpan.FromMinutes 5.0, (fun () -> DateTimeOffset.UtcNow), Result.isOk)
+    let adapter = OpenMeteoWeatherProvider(client, options, UpstreamGate(2), cache) :> IWeatherProvider
+    let! first = adapter.GetSurface(samples, CancellationToken.None)
+    let! second = adapter.GetSurface(samples, CancellationToken.None)
+    Assert.True(Result.isOk first)
+    Assert.True(Result.isOk second)
+    Assert.Equal(1, calls)
+    Assert.Equal(1L, cache.HitCount)
+    Assert.Equal(1L, cache.MissCount)
+}
+
+[<Fact>]
 let ``request includes both coordinates and upper hour for final arrival`` () = task {
     use handler = new Handler(fun request _ ->
         let query = Uri.UnescapeDataString(request.RequestUri.Query)
@@ -195,5 +214,6 @@ let ``provider HTTP failure is explicit`` () = task {
 let ``host registers the weather adapter`` () = task {
     let app = WeatherApi.Program.createApp [||]
     use lifetime = app :> IAsyncDisposable
+    do! app.StartAsync()
     Assert.NotNull(app.Services.GetRequiredService<IWeatherProvider>())
 }

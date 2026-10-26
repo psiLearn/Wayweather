@@ -18,6 +18,9 @@ type WeatherApiOptions() =
     member val ForecastBatchSize = 2 with get, set
     member val RequestTimeoutSeconds = 30 with get, set
     member val MaxConcurrency = 4 with get, set
+    member val MaxRequestBodyBytes = 1048576 with get, set
+    member val MaxRequestsPerMinute = 60 with get, set
+    member val MaxRetryAttempts = 2 with get, set
     member val ElevationCacheMinutes = 1440 with get, set
     member val ForecastCacheMinutes = 30 with get, set
     member val ResultTtlMinutes = 60 with get, set
@@ -45,6 +48,9 @@ module Configuration =
             "ElevationBatchSize", options.ElevationBatchSize > 0 && options.ElevationBatchSize <= 100, "must be between 1 and 100."
             "ForecastBatchSize", options.ForecastBatchSize > 0, "must be positive."
             "MaxConcurrency", options.MaxConcurrency > 0, "must be positive."
+            "MaxRequestBodyBytes", options.MaxRequestBodyBytes > 0 && options.MaxRequestBodyBytes <= 16 * 1024 * 1024, "must be between 1 and 16 MiB."
+            "MaxRequestsPerMinute", options.MaxRequestsPerMinute > 0, "must be positive."
+            "MaxRetryAttempts", options.MaxRetryAttempts >= 0 && options.MaxRetryAttempts <= 10, "must be between 0 and 10."
             "RequestTimeoutSeconds", validRequestTimeout options.RequestTimeoutSeconds, $"must be between 1 and {maxRequestTimeoutSeconds}."
             "ElevationCacheMinutes", options.ElevationCacheMinutes > 0, "must be positive."
             "ForecastCacheMinutes", options.ForecastCacheMinutes > 0, "must be positive."

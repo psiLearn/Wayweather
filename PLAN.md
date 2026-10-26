@@ -56,7 +56,7 @@ Example request:
 
 Each result contains total distance and duration; samples with latitude, longitude, terrain elevation, distance, UTC arrival, surface weather, and optional vertical levels; explicit units; provider/model and retrieval metadata; quality flags; attribution; and expiry time. The departure example is illustrative and must be replaced with a date within forecast coverage.
 
-Use ProblemDetails errors: 400 for malformed requests, 422 for invalid route parameters or unsupported forecast coverage, 404 for expired/unknown IDs, and 502/504 for upstream failure/timeout. Add 429 responses when the local rate limit is implemented in step 11. Optional missing weather fields produce gaps and warnings; a complete upstream failure produces an error.
+Use ProblemDetails errors: 400 for malformed requests, 422 for invalid route parameters or unsupported forecast coverage, 404 for expired/unknown IDs, 429 when the local request limit is exceeded, and 502/504 for upstream failure/timeout. Optional missing weather fields produce gaps and warnings; a complete upstream failure produces an error.
 
 ## Meteogram
 
@@ -234,12 +234,12 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 ### Step 11 — Add resource controls and resilience
 
-- [ ] Cache elevation separately from forecasts; include coordinates, provider/model, variables, elevation settings, and time range in relevant cache keys.
-- [ ] Bound cache storage and upstream concurrency; coalesce identical concurrent requests where practical.
-- [ ] Add bounded retries for transient failures, honoring Retry-After and the overall request deadline; do not retry validation errors.
-- [ ] Enforce request body limits, vertex/sample limits, and API rate limits before expensive provider work.
-- [ ] Record request duration, provider duration, cache hits, and failure counts with correlation IDs; avoid logging entire submitted routes.
-- [ ] Test retry exhaustion, upstream throttling, cache expiry, concurrency limits, and cancellation.
+- [x] Cache elevation separately from forecasts; include coordinates, provider/model, variables, elevation settings, and time range in relevant cache keys.
+- [x] Bound cache storage and upstream concurrency; coalesce identical concurrent requests where practical.
+- [x] Add bounded retries for transient failures, honoring Retry-After and each provider batch deadline; do not retry validation errors.
+- [x] Enforce request body limits, vertex/sample limits, and API rate limits before expensive provider work.
+- [x] Record request duration, provider duration, cache hits, and failure counts with correlation IDs; avoid logging entire submitted routes.
+- [x] Test retry exhaustion, upstream throttling, cache expiry, concurrency limits, and cancellation.
 
 **Done when:** large or repeated requests cannot bypass configured bounds, and provider failures terminate predictably.
 

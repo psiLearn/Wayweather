@@ -328,23 +328,41 @@ module Weather =
         builder.Query <- parameters |> List.map (fun (key, value) -> key + "=" + Uri.EscapeDataString value) |> String.concat "&"
         builder.Uri
 
-    type OpenMeteoWeatherProvider(client: HttpClient, configured: IOptions<WeatherApiOptions>) =
+    type OpenMeteoWeatherProvider(client: HttpClient, configured: IOptions<WeatherApiOptions>, sharedGate: UpstreamGate, sharedCache: BoundedAsyncCache<Result<string, AppError>>) =
         let options = configured.Value
+        let activeGate = sharedGate
+        let activeCache = sharedCache
         let fetchBatch requestedFields parse batch (ct: CancellationToken) = task {
-            use deadline = CancellationTokenSource.CreateLinkedTokenSource(ct)
-            deadline.CancelAfter(TimeSpan.FromSeconds(float options.RequestTimeoutSeconds))
-            try
-                use request = new HttpRequestMessage(HttpMethod.Get, requestUri options requestedFields batch)
-                use! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
-                if not response.IsSuccessStatusCode then return Error(ProviderUnavailable "Weather provider returned an unsuccessful HTTP response.")
-                else
-                    let! body = response.Content.ReadAsStringAsync(deadline.Token)
-                    deadline.Token.ThrowIfCancellationRequested()
-                    return parse batch.Samples body
-            with
-            | :? OperationCanceledException when ct.IsCancellationRequested -> return raise (OperationCanceledException(ct))
-            | :? OperationCanceledException -> return Error(ProviderTimeout "Weather provider request timed out.")
-            | :? HttpRequestException -> return Error(ProviderUnavailable "Weather provider could not be reached.")
+            let uri = requestUri options requestedFields batch
+            let cacheKey =
+                String.concat "|" ["weather"; options.WeatherModel; String.concat "," requestedFields; uri.AbsoluteUri]
+            let! cached: CacheValue<Result<string, AppError>> =
+                activeCache.GetOrAdd(cacheKey, ct, fun token -> task {
+                    try
+                        let started = Diagnostics.Stopwatch.StartNew()
+                        try
+                            return! Upstream.execute activeGate options client
+                                (fun () -> new HttpRequestMessage(HttpMethod.Get, uri))
+                                (fun response deadlineToken -> task {
+                                    if not response.IsSuccessStatusCode then
+                                        return Error(ProviderUnavailable "Weather provider returned an unsuccessful HTTP response.")
+                                    else
+                                        let! body = response.Content.ReadAsStringAsync(deadlineToken)
+                                        deadlineToken.ThrowIfCancellationRequested()
+                                        match parse batch.Samples body with
+                                        | Ok _ -> return Ok body
+                                        | Error issue -> return Error issue
+                                }) token
+                        finally
+                            Telemetry.providerDuration.Record started.Elapsed.TotalMilliseconds
+                    with
+                    | :? OperationCanceledException when ct.IsCancellationRequested -> return raise (OperationCanceledException(ct))
+                    | :? OperationCanceledException -> return Error(ProviderTimeout "Weather provider request timed out.")
+                    | :? TimeoutException -> return Error(ProviderTimeout "Weather provider request timed out.")
+                    | :? HttpRequestException -> return Error(ProviderUnavailable "Weather provider could not be reached.")
+                    | _ -> return Error(ProviderUnavailable "Weather provider could not be reached.") })
+            Telemetry.recordCache "weather" (cached.Disposition <> CacheMiss)
+            return cached.Value |> Result.bind (parse batch.Samples)
         }
         let rec fetchAll requestedFields parse batches (ct: CancellationToken) accumulated = task {
             ct.ThrowIfCancellationRequested()
@@ -355,6 +373,11 @@ module Weather =
                 | Error issue -> return Error issue
                 | Ok values -> return! fetchAll requestedFields parse remaining ct (values :: accumulated)
         }
+        new(client, configured) =
+            OpenMeteoWeatherProvider(client, configured,
+                UpstreamGate configured.Value.MaxConcurrency,
+                BoundedAsyncCache<Result<string, AppError>>(configured.Value.MaxStoredResults, TimeSpan.FromMinutes(float configured.Value.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk))
+
         interface IWeatherProvider with
             member _.GetSurface(samples, ct) = task {
                 ct.ThrowIfCancellationRequested()
