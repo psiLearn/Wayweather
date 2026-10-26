@@ -1,0 +1,13 @@
+# Atmospheric vertical profiles
+
+Set `includeVerticalProfile: true` on `POST /api/v1/route-forecasts` to make a second weather-provider request for the pressure-level fields verified in [the provider spike](providers.md). Surface and pressure-level requests use the configured model and route samples. A surface-only request never asks for pressure levels.
+
+The adapter requests 1000, 925, 850, 700, 500, and 300 hPa. Provider geopotential heights are metres. Each is converted to approximate geometric altitude with `z = R × H / (R − H)`, where `R = 6,371,000 m`. This spherical-Earth approximation treats the terrain's EGM2008 origin and the atmospheric height's mean-sea-level origin as coincident; the result is explicitly identified by `metadata.verticalProfileHeightReference`.
+
+The output grid is 0–12,000 m above the shared approximate mean-sea-level origin in 500 m steps. At each returned pressure timestamp, the adapter interpolates between adjacent provider levels only when both bounding measurements and heights are present. It masks levels at or below known terrain. It then interpolates those grid values in time to each route sample's estimated arrival. No vertical or temporal extrapolation is performed. Wind is converted to east/north components before vertical and time interpolation, then converted back to speed and meteorological direction. Temperature, relative humidity, and cloud cover use scalar interpolation.
+
+The `verticalProfile` array has a value for every grid altitude when a usable profile exists; unsupported or missing measurements remain null. Missing terrain prevents a profile because above-ground masking cannot be established. A missing provider response or profile coverage leaves `verticalProfile` null while preserving surface weather, and adds `verticalProfileUnavailable`. `belowTerrain`, `outsideVerticalCoverage`, `missingElevation`, and `approximateHeightReference` flags identify the corresponding limitations. A partial profile may contain gaps and still be returned.
+
+The SVG meteogram adds an atmospheric cross-section when temperature data exists. Temperature is shown on a blue-to-red −40°C to +40°C scale, optional cloud cover lightens the cells, and terrain is masked beneath its elevation trace. The cross-section shares the route's arrival-time and distance axis.
+
+Offline tests use the saved pressure-level fixture. They cover field selection, units and parsing, common-grid interpolation, terrain masking, missing terrain and bracket gaps, height conversion, wind direction around north, optional-provider failure, HTTP serialization, and SVG output. See [API contracts](contracts.md) for the JSON field definitions.

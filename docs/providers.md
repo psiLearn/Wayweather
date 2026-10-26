@@ -1,6 +1,6 @@
 # Provider verification and decisions
 
-Verified on 2026-10-20. This records the step-2 integration spike. The [elevation adapter](elevation.md) is implemented in step 5; the [surface weather adapter](weather.md) is implemented in step 6, while pressure-level integration remains planned for step 10.
+Verified on 2026-10-20. This records the step-2 integration spike. The [elevation adapter](elevation.md) is implemented in step 5; the [surface weather adapter](weather.md) is implemented in step 6; pressure-level retrieval and interpolation are implemented in step 10 and documented in [vertical profiles](vertical-profiles.md).
 
 ## Selected providers
 

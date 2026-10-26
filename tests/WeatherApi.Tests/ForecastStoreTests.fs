@@ -25,6 +25,7 @@ let private forecast id expiry : Forecast = {
         ModelRunUtc = None
         ElevationSource = "test"
         HeightReference = "test"
+        VerticalProfileHeightReference = None
         Attribution = []
     }
     ExpiresAtUtc = expiry

@@ -44,6 +44,7 @@ let private forecast samples : Forecast =
             ModelRunUtc = None
             ElevationSource = "DEM source"
             HeightReference = "EGM2008"
+            VerticalProfileHeightReference = None
             Attribution = ["Open & Meteo <data>"]
         }
         ExpiresAtUtc = departure.AddHours 1.0
@@ -145,3 +146,21 @@ let ``renderer handles a one point route without invalid coordinates`` () =
     Assert.Equal(1, descendants "text" document |> Array.filter (fun node -> node.Attribute(XName.Get "data-axis-label") <> null) |> Array.length)
     Assert.DoesNotContain("NaN", svg)
     Assert.DoesNotContain("Infinity", svg)
+
+[<Fact>]
+let ``renderer adds a terrain-masked atmospheric temperature cross section`` () =
+    let profile = [
+        { Altitude = 0.0<m>; TemperatureC = None; RelativeHumidityPercent = None; WindSpeed = None
+          WindDirectionDegrees = None; CloudCoverPercent = None }
+        { Altitude = 500.0<m>; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 70.0; WindSpeed = Some 4.0<m/s>
+          WindDirectionDegrees = Some 180.0; CloudCoverPercent = Some 50.0 }
+        { Altitude = 1000.0<m>; TemperatureC = Some 5.0; RelativeHumidityPercent = None; WindSpeed = None
+          WindDirectionDegrees = None; CloudCoverPercent = None }
+    ]
+    let svg = Meteogram.render (forecast [{ sample 0 with VerticalProfile = Some profile }])
+    let document = XDocument.Parse svg
+    let rectangles = descendants "rect" document
+    Assert.Contains(rectangles, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "verticalTemperature"))
+    Assert.Contains(rectangles, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "verticalCloud"))
+    Assert.Contains(descendants "polygon" document, fun node -> node.Attribute(XName.Get "data-series").Value = "terrainMask")
+    Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmosphere")

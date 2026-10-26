@@ -12,12 +12,12 @@
 
 ## Service behavior
 
-The pipeline uses route output order and preserves the enriched sample on every result. It verifies that the weather provider returns one series for each requested sample in the same order. Elevation and weather provider failures stop the pipeline and propagate their typed `AppError`; partial forecasts are not returned. Cancellation flows to both providers and is checked between provider stages.
+The pipeline uses route output order and preserves the enriched sample on every result. It verifies that the surface weather provider returns one series for each requested sample in the same order. Elevation and required surface provider failures stop the pipeline and propagate their typed `AppError`; partial surface forecasts are not returned. Cancellation flows to each requested provider stage and is checked between stages.
 
-Requests with `includeVerticalProfile: true` receive a validation error until the pressure-level provider and interpolation are implemented in step 10. The service does not return an incomplete profile as if it had fulfilled that option.
+Requests with `includeVerticalProfile: true` make an additional pressure-level request, then interpolate the profile to the common altitude grid and each sample's arrival time. If this optional request fails, the service retains the surface forecast and sets `verticalProfileUnavailable` quality flags with null vertical profiles. Missing individual pressure values remain gaps. Requests without the option never call the pressure-level endpoint.
 
-Forecast metadata combines the selected model and retrieval metadata with elevation dataset, vertical reference, and attribution. Expiration uses the configured result TTL and an injectable UTC clock. Vertical profiles remain absent; pressure-level data is handled in step 10.
+Forecast metadata combines the selected model and retrieval metadata with elevation dataset, terrain height reference, optional atmospheric profile height-reference approximation, and attribution. Expiration uses the configured result TTL and an injectable UTC clock.
 
 ## Verification
 
-`dotnet test -c Release` includes offline tests for exact timestamps, scalar midpoints, missing optional brackets, wind direction crossing 359°/1°, precipitation accumulation intervals, categorical nearest-time selection and ties, successful orchestration, configured expiry, cancellation, and elevation/weather error propagation.
+`dotnet test -c Release` includes offline tests for exact timestamps, scalar midpoints, missing optional brackets, wind direction crossing 359°/1°, precipitation accumulation intervals, categorical nearest-time selection and ties, pressure-level interpolation and terrain masking, missing height references and brackets, optional profile failure, successful orchestration, configured expiry, cancellation, and elevation/weather error propagation.

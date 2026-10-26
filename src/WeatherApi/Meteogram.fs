@@ -13,7 +13,8 @@ module Meteogram =
     let private panelHeight = 112.0
     let private panelGap = 22.0
     let private panelTop = 142.0
-    let private panelCount = 4
+    let private surfacePanelCount = 4
+    let private verticalPanelHeight = 220.0
 
     let private attribute (name: string) (value: string) = XAttribute(XName.Get name, value)
     let private element name attributes children =
@@ -258,6 +259,92 @@ module Meteogram =
         let nodes = lineSeries samples 3 "Terrain elevation" "#855b38" 0 (numericRange values) (fun sample -> sample.RouteSample.TerrainElevation |> Option.map float)
         panel 3 "Terrain" "m" values (not (List.isEmpty values)) (fun _ _ -> nodes)
 
+    let private temperatureColor value =
+        let amount = max 0.0 (min 1.0 ((value + 40.0) / 80.0))
+        let interpolate start finish = int (float start + (float (finish - start) * amount))
+        let red = interpolate 33 178
+        let green = interpolate 102 24
+        let blue = interpolate 172 43
+        $"#{red:X2}{green:X2}{blue:X2}"
+
+    let private verticalPanel (samples: ForecastSample array) =
+        let index = surfacePanelCount
+        let top = panelY index
+        let bottom = top + verticalPanelHeight
+        let yPosition altitude = bottom - altitude / 12000.0 * verticalPanelHeight
+        let altitudeLines =
+            [0.0; 3000.0; 6000.0; 9000.0; 12000.0]
+            |> List.collect (fun altitude ->
+                let y = yPosition altitude
+                [ line plotLeft y plotRight y "#d7dee8" 1.0 []
+                  label (plotLeft - 10.0) (y + 4.0) (formatted altitude) "#526174" 11.0 [attr "text-anchor" "end"] ])
+        let cells =
+            samples
+            |> Array.mapi (fun sampleIndex sample ->
+                let center = xPosition samples sampleIndex
+                let left =
+                    if sampleIndex = 0 then plotLeft
+                    else (xPosition samples (sampleIndex - 1) + center) / 2.0
+                let right =
+                    if sampleIndex = samples.Length - 1 then plotRight
+                    else (center + xPosition samples (sampleIndex + 1)) / 2.0
+                let x = left
+                let cellWidth = right - left
+                sample.VerticalProfile
+                |> Option.defaultValue []
+                |> List.collect (fun level ->
+                    let altitude = float level.Altitude
+                    let cellHeight = verticalPanelHeight * 500.0 / 12000.0
+                    let y = yPosition (altitude + 250.0)
+                    let temperatureCell =
+                        level.TemperatureC
+                        |> Option.map (fun temperature ->
+                            element "rect"
+                                [attr "x" (formatted x); attr "y" (formatted y); attr "width" (formatted cellWidth)
+                                 attr "height" (formatted cellHeight); attr "fill" (temperatureColor temperature)
+                                 attr "data-series" "verticalTemperature"; attr "data-altitude-m" (precise altitude)
+                                 attr "data-temperature-c" (precise temperature)]
+                                [element "title" [] [text $"{formatted altitude} m: {formatted temperature} °C"]])
+                    let cloudCell =
+                        level.CloudCoverPercent
+                        |> Option.filter (fun cover -> cover > 0.0)
+                        |> Option.map (fun cover ->
+                            element "rect"
+                                [attr "x" (formatted x); attr "y" (formatted y); attr "width" (formatted cellWidth)
+                                 attr "height" (formatted cellHeight); attr "fill" "#ffffff"
+                                 attr "fill-opacity" (formatted (0.55 * cover / 100.0)); attr "data-series" "verticalCloud"] [])
+                    [yield! temperatureCell |> Option.toList; yield! cloudCell |> Option.toList]))
+            |> Array.toList
+            |> List.concat
+        let terrainPoints =
+            samples
+            |> Array.mapi (fun sampleIndex sample ->
+                sample.RouteSample.TerrainElevation
+                |> Option.map (fun elevation ->
+                    let altitude = max 0.0 (min 12000.0 (float elevation))
+                    $"{formatted (xPosition samples sampleIndex)},{formatted (yPosition altitude)}"))
+            |> Array.choose id
+            |> Array.toList
+        let terrainMask =
+            match terrainPoints with
+            | [] -> []
+            | _ :: _ ->
+                let points = String.concat " " (terrainPoints @ [$"{plotRight},{formatted bottom}"; $"{plotLeft},{formatted bottom}"])
+                [element "polygon" [attr "points" points; attr "fill" "#b8a58a"; attr "fill-opacity" "0.78"; attr "data-series" "terrainMask"] []]
+        [ element "rect" [attr "x" (formatted plotLeft); attr "y" (formatted top); attr "width" (formatted plotWidth);
+                           attr "height" (formatted verticalPanelHeight); attr "fill" "#ffffff"; attr "stroke" "#bbc6d4"] []
+          yield! altitudeLines
+          yield! cells
+          yield! terrainMask
+          label 18.0 (top + 20.0) "Atmosphere" "#19283b" 14.0 [attr "font-weight" "bold"]
+          label 18.0 (top + 39.0) "Altitude (m)" "#526174" 12.0 []
+          label (plotRight - 225.0) (top + 18.0) "Temperature (°C)" "#39495c" 12.0 []
+          element "rect" [attr "x" (formatted (plotRight - 120.0)); attr "y" (formatted (top + 8.0)); attr "width" "100";
+                           attr "height" "12"; attr "fill" "url(#temperature-gradient)"] []
+          label (plotRight - 120.0) (top + 34.0) "-40" "#526174" 10.0 []
+          label (plotRight - 20.0) (top + 34.0) "+40" "#526174" 10.0 [attr "text-anchor" "end"]
+          label (plotLeft + 8.0) (top + 18.0) "Cloud cover: white overlay" "#68788d" 10.0 [] ]
+
     let private averageSpeed forecast =
         let seconds = float forecast.Duration
         if seconds <= 0.0 then "unavailable"
@@ -265,7 +352,15 @@ module Meteogram =
 
     let private svgRoot forecast samples =
         let ticks = timeTicks samples
-        let panels = [temperaturePanel samples; precipitationPanel samples; windPanel samples; elevationPanel samples]
+        let verticalAvailable =
+            samples |> Array.exists (fun sample ->
+                sample.VerticalProfile |> Option.exists (List.exists (fun level -> level.TemperatureC.IsSome)))
+        let panels =
+            [temperaturePanel samples; precipitationPanel samples; windPanel samples; elevationPanel samples]
+            @ (if verticalAvailable then [verticalPanel samples] else [])
+        let finalPanelBottom =
+            if verticalAvailable then panelY surfacePanelCount + verticalPanelHeight
+            else panelY (surfacePanelCount - 1) + panelHeight
         let tickLabels =
             ticks
             |> List.collect (fun (index, value) ->
@@ -274,19 +369,20 @@ module Meteogram =
                     if index = 0 then "start"
                     elif index = samples.Length - 1 then "end"
                     else "middle"
-                [line x (panelY 0) x (panelY (panelCount - 1) + panelHeight) "#edf0f5" 1.0 []
-                 label x (panelY (panelCount - 1) + panelHeight + 25.0) value "#39495c" 11.0
+                [line x (panelY 0) x finalPanelBottom "#edf0f5" 1.0 []
+                 label x (finalPanelBottom + 25.0) value "#39495c" 11.0
                     [attr "text-anchor" anchor; attr "data-axis-label" "arrival-distance"]])
         let departure = samples |> Array.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)) |> Option.defaultValue "unavailable"
         let attribution =
             forecast.Metadata.Attribution
             |> List.distinct
             |> String.concat "; "
-        let footerY = panelY (panelCount - 1) + panelHeight + 58.0
-        let height = footerY + 72.0
+        let footerY = finalPanelBottom + 58.0
+        let footerSpacing = if verticalAvailable then 18.0 else 0.0
+        let height = footerY + 72.0 + footerSpacing
         let content =
             [ box (element "title" [attr "id" "meteogram-title"] [text "Route weather meteogram"])
-              box (element "desc" [] [text "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once."])
+              box (element "desc" [] [text "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows temperature by altitude."])
               box (element "rect" [attr "width" (formatted 1100.0); attr "height" (formatted height); attr "fill" "#f7f9fc"] [])
               box (label plotLeft 36.0 "Route weather meteogram" "#17283c" 24.0 [attr "font-weight" "bold"])
               box (label plotLeft 62.0 $"{forecast.Metadata.Provider} / {forecast.Metadata.Model}" "#42536a" 14.0 [])
@@ -294,12 +390,17 @@ module Meteogram =
               box (element "defs" []
                     [element "marker"
                         [attr "id" "wind-arrow"; attr "markerWidth" "7"; attr "markerHeight" "7"; attr "refX" "4"; attr "refY" "3.5"; attr "orient" "auto"]
-                        [element "path" [attr "d" "M0,0 L7,3.5 L0,7 Z"; attr "fill" "#19283b"] []]])
+                        [element "path" [attr "d" "M0,0 L7,3.5 L0,7 Z"; attr "fill" "#19283b"] []]
+                     element "linearGradient" [attr "id" "temperature-gradient"; attr "x1" "0%"; attr "x2" "100%"; attr "y1" "0%"; attr "y2" "0%"]
+                        [element "stop" [attr "offset" "0%"; attr "stop-color" "#2166ac"] []
+                         element "stop" [attr "offset" "100%"; attr "stop-color" "#b2182b"] []]])
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)
               box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])
-              box (label plotLeft (footerY + 18.0) $"Attribution: {attribution}" "#39495c" 12.0 [])
-              box (label plotLeft (footerY + 38.0) "Each point represents weather at the estimated arrival time for that route position." "#526174" 11.0 []) ]
+              if verticalAvailable then
+                  box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
+              box (label plotLeft (footerY + 18.0 + footerSpacing) $"Attribution: {attribution}" "#39495c" 12.0 [])
+              box (label plotLeft (footerY + 38.0 + footerSpacing) "Each point represents weather at the estimated arrival time for that route position." "#526174" 11.0 []) ]
         let attributes =
             [ attribute "xmlns" "http://www.w3.org/2000/svg"
               attr "viewBox" $"0 0 1100 {formatted height}"

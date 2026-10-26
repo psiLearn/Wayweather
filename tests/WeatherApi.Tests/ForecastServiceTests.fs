@@ -36,6 +36,7 @@ type private ElevationProvider(run: TimedSample list -> CancellationToken -> Tas
 type private WeatherProvider(run: TimedSample list -> CancellationToken -> Task<Result<Weather.SurfaceSeries list, AppError>>) =
     interface Weather.IWeatherProvider with
         member _.GetSurface(samples, token) = run samples token
+        member _.GetVertical(_, _) = Task.FromResult(Error(ProviderUnavailable "vertical data unavailable"))
 
 let private options = WeatherApiOptions()
 let private clock = Clock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)) :> IClock
@@ -122,13 +123,32 @@ let ``service propagates cancellation before provider work`` () = task {
 }
 
 [<Fact>]
-let ``service rejects a vertical profile request until pressure levels are implemented`` () = task {
-    let elevation = ElevationProvider(fun _ _ -> failwith "Unexpected elevation request") :> Elevation.IElevationProvider
-    let weather = WeatherProvider(fun _ _ -> failwith "Unexpected weather request") :> Weather.IWeatherProvider
+let ``service retains surface data and adds a warning when vertical data is unavailable`` () = task {
+    let elevation = ElevationProvider(fun samples _ -> Task.FromResult(Ok(enrichment samples))) :> Elevation.IElevationProvider
+    let weather = WeatherProvider(fixtureWeather) :> Weather.IWeatherProvider
     let env = Environment(options, elevation, weather, clock)
     let request = { request with IncludeVerticalProfile = true }
     let! result = ForecastService.create env request CancellationToken.None
     match result with
-    | Error(Validation [{ Field = "includeVerticalProfile"; Message = _ }]) -> ()
-    | _ -> failwith "Expected unsupported vertical profile validation error"
+    | Ok forecast ->
+        Assert.True(forecast.Samples |> List.forall (fun sample -> sample.Surface.TemperatureC.IsSome && sample.VerticalProfile.IsNone))
+        Assert.True(forecast.Samples |> List.forall (fun sample -> sample.QualityFlags |> List.contains VerticalProfileUnavailable))
+        Assert.Equal(Some Vertical.heightReference, forecast.Metadata.VerticalProfileHeightReference)
+    | Error error -> failwithf "Expected partial surface result: %A" error
+}
+
+[<Fact>]
+let ``surface-only forecast does not request pressure-level data`` () = task {
+    let elevation = ElevationProvider(fun samples _ -> Task.FromResult(Ok(enrichment samples))) :> Elevation.IElevationProvider
+    let mutable verticalRequested = false
+    let weather =
+        { new Weather.IWeatherProvider with
+            member _.GetSurface(samples, token) = fixtureWeather samples token
+            member _.GetVertical(_, _) =
+                verticalRequested <- true
+                Task.FromResult(Error(ProviderUnavailable "must not be called")) }
+    let env = Environment(options, elevation, weather, clock)
+    let! result = ForecastService.create env request CancellationToken.None
+    Assert.True(Result.isOk result)
+    Assert.False verticalRequested
 }

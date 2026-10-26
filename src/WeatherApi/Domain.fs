@@ -15,7 +15,7 @@ module Domain =
         AverageSpeed: float<km/h>
         IncludeVerticalProfile: bool
     }
-    type QualityFlag = MissingElevation | MissingWeather | BelowTerrain | OutsideVerticalCoverage | ApproximateHeightReference
+    type QualityFlag = MissingElevation | MissingWeather | BelowTerrain | OutsideVerticalCoverage | ApproximateHeightReference | VerticalProfileUnavailable
     type TimedSample = {
         Position: Position
         Distance: float<km>
@@ -49,6 +49,7 @@ module Domain =
         ModelRunUtc: DateTimeOffset option
         ElevationSource: string
         HeightReference: string
+        VerticalProfileHeightReference: string option
         Attribution: string list
     }
     type ForecastSample = {

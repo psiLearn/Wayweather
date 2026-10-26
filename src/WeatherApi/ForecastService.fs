@@ -49,20 +49,36 @@ module ForecastService =
             Error(ProviderUnavailable "Weather provider changed the requested sample order or values.")
         else Ok()
 
+    let private verticalProviderAligned (enriched: Elevation.EnrichedSample list) (series: Weather.VerticalSeries list) =
+        enriched.Length = series.Length
+        && List.map (fun (item: Weather.VerticalSeries) -> item.Sample) series
+           = List.map (fun (item: Elevation.EnrichedSample) -> item.Sample) enriched
+
     let private buildForecast (env: #IProvideClock) (options: WeatherApiOptions) (route: Route.TimedRoute)
-        (enriched: Elevation.EnrichedSample list) (weather: Weather.SurfaceSeries list) =
+        (enriched: Elevation.EnrichedSample list) (weather: Weather.SurfaceSeries list)
+        (vertical: Weather.VerticalSeries list option) verticalRequested =
         validateProviderAlignment enriched weather
         |> Result.bind (fun () ->
             let samples =
                 List.zip enriched weather
                 |> List.map (fun (elevation, series) ->
                     Interpolation.atArrival series
-                    |> Result.map (fun interpolated -> {
-                        RouteSample = elevation.Sample
-                        Surface = interpolated.Weather
-                        VerticalProfile = None
-                        QualityFlags = List.distinct (elevation.QualityFlags @ interpolated.QualityFlags)
-                    }))
+                    |> Result.map (fun interpolated ->
+                        let verticalResult: Vertical.ResultAtArrival =
+                            match verticalRequested, vertical with
+                            | false, _ -> { Profile = None; QualityFlags = [] }
+                            | true, Some profiles ->
+                                profiles
+                                |> List.tryFind (fun profile -> profile.Sample = elevation.Sample)
+                                |> Option.map (Vertical.atArrival elevation.Sample)
+                                |> Option.defaultValue { Profile = None; QualityFlags = [VerticalProfileUnavailable] }
+                            | true, None -> { Profile = None; QualityFlags = [VerticalProfileUnavailable] }
+                        {
+                            RouteSample = elevation.Sample
+                            Surface = interpolated.Weather
+                            VerticalProfile = verticalResult.Profile
+                            QualityFlags = List.distinct (elevation.QualityFlags @ interpolated.QualityFlags @ verticalResult.QualityFlags)
+                        }))
             samples
             |> List.fold (fun state result ->
                 match state, result with
@@ -86,13 +102,14 @@ module ForecastService =
                             ModelRunUtc = source.ModelRunUtc
                             ElevationSource = elevation.Dataset
                             HeightReference = elevation.VerticalReference
+                            VerticalProfileHeightReference = if verticalRequested then Some Vertical.heightReference else None
                             Attribution = List.distinct (elevation.Attribution @ source.Attribution)
                         }
                         ExpiresAtUtc = env.Clock.UtcNow.AddMinutes(float options.ResultTtlMinutes)
                     }
                 | _ -> Error(ProviderUnavailable "Providers returned no samples for a valid route.")))
 
-    /// Creates a complete surface forecast using only provider-backed capabilities in env.
+    /// Creates a route forecast; unavailable optional vertical data is represented as gaps and quality flags.
     let create<'env when 'env :> IProvideWeatherApiOptions and 'env :> IProvideElevationProvider and 'env :> IProvideWeatherProvider and 'env :> IProvideClock>
         (env: 'env) (request: RouteRequest) (cancellationToken: CancellationToken) = task {
         cancellationToken.ThrowIfCancellationRequested()
@@ -101,19 +118,23 @@ module ForecastService =
         | _ :: _ as issues ->
             return Error(Validation(issues |> List.map (fun message -> { Field = "configuration"; Message = message })))
         | [] ->
-            if request.IncludeVerticalProfile then
-                return Error(Validation [{ Field = "includeVerticalProfile"; Message = "Vertical weather profiles are not available yet." }])
-            else
-                match Route.create (Route.samplingOptions options) request with
+            match Route.create (Route.samplingOptions options) request with
+            | Error issue -> return Error issue
+            | Ok route ->
+                match! env.ElevationProvider.Enrich(route.Samples, cancellationToken) with
                 | Error issue -> return Error issue
-                | Ok route ->
-                    match! env.ElevationProvider.Enrich(route.Samples, cancellationToken) with
+                | Ok enriched ->
+                    cancellationToken.ThrowIfCancellationRequested()
+                    match! env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken) with
                     | Error issue -> return Error issue
-                    | Ok enriched ->
+                    | Ok weather ->
                         cancellationToken.ThrowIfCancellationRequested()
-                        match! env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken) with
-                        | Error issue -> return Error issue
-                        | Ok weather ->
-                            cancellationToken.ThrowIfCancellationRequested()
-                            return buildForecast env options route enriched weather
+                        if not request.IncludeVerticalProfile then
+                            return buildForecast env options route enriched weather None false
+                        else
+                            match! env.WeatherProvider.GetVertical(enriched |> List.map _.Sample, cancellationToken) with
+                            | Error _ -> return buildForecast env options route enriched weather None true
+                            | Ok profiles ->
+                                let aligned = verticalProviderAligned enriched profiles
+                                return buildForecast env options route enriched weather (if aligned then Some profiles else None) true
     }

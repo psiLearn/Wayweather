@@ -61,6 +61,7 @@ module Contracts =
         ModelRunUtc: Nullable<DateTimeOffset>
         ElevationSource: string
         HeightReference: string
+        VerticalProfileHeightReference: string
         Attribution: string array
     }
     [<CLIMutable>]
@@ -162,6 +163,7 @@ module Contracts =
         | QualityFlag.BelowTerrain -> "belowTerrain"
         | QualityFlag.OutsideVerticalCoverage -> "outsideVerticalCoverage"
         | QualityFlag.ApproximateHeightReference -> "approximateHeightReference"
+        | QualityFlag.VerticalProfileUnavailable -> "verticalProfileUnavailable"
 
     let toResponse (forecast: Forecast) : ForecastResponseDto =
         {
@@ -213,6 +215,7 @@ module Contracts =
                     ModelRunUtc = nullable (forecast.Metadata.ModelRunUtc |> Option.map _.ToUniversalTime())
                     ElevationSource = forecast.Metadata.ElevationSource
                     HeightReference = forecast.Metadata.HeightReference
+                    VerticalProfileHeightReference = forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue null
                     Attribution = forecast.Metadata.Attribution |> List.toArray
                 }
             ExpiresAtUtc = forecast.ExpiresAtUtc.ToUniversalTime()

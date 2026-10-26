@@ -1,6 +1,6 @@
 # HTTP contracts and configuration
 
-`Contracts.parseRequest maxVertices json` converts JSON to `Result<Domain.RouteRequest, Domain.AppError>` without network calls. `POST /api/v1/route-forecasts` calculates a surface forecast and stores it; `GET /api/v1/route-forecasts/{id}` retrieves it while active. `GET /health` reports host liveness only.
+`Contracts.parseRequest maxVertices json` converts JSON to `Result<Domain.RouteRequest, Domain.AppError>` without network calls. `POST /api/v1/route-forecasts` calculates and stores a route forecast with surface weather and optional vertical profiles; `GET /api/v1/route-forecasts/{id}` retrieves it while active. `GET /health` reports host liveness only.
 
 ## Request
 
@@ -16,7 +16,7 @@
 The date is illustrative. The weather adapter validates coverage against the returned forecast series.
 
 - `path`, `departureTime`, and `averageSpeedKmh` are required. An omitted `includeVerticalProfile` defaults to false.
-- The surface forecast service currently rejects `includeVerticalProfile: true`; pressure-level data is planned for step 10.
+- When `includeVerticalProfile` is true, the API requests pressure-level weather and returns an altitude-resolved profile where available. If this optional provider data is unavailable, the surface forecast is retained, `verticalProfile` is null, and `verticalProfileUnavailable` is included in `qualityFlags`.
 - Coordinates contain exactly two JSON numbers in **longitude, latitude** order. Altitude coordinates are deliberately unsupported in this ground-route contract; elevation will come from the provider.
 - Longitude is within [-180, 180], latitude within [-90, 90]. All coordinates and speeds must be finite; speed must be positive.
 - At least two geographically distinct positions are required. +180 and -180 on the same latitude denote the same point, as do different longitudes at a pole. Consecutive duplicates elsewhere are accepted for later route normalization.
@@ -30,11 +30,11 @@ Malformed JSON and incompatible property types produce `MalformedJson`. Missing 
 
 `ForecastResponseDto` defines `id`, `resultUrl`, `totalDistanceKm`, `durationSeconds`, `samples`, `metadata`, `expiresAtUtc`, and `meteogramUrl`. Creation returns HTTP 201 and a `Location` header containing the same retrieval URL. `meteogramUrl` points to `GET /api/v1/route-forecasts/{id}/meteogram.svg`, which returns `image/svg+xml`. IDs are UUID strings. Timestamps serialize as ISO 8601 and are normalized to UTC.
 
-Each sample carries `latitude`, `longitude`, `terrainElevationM`, `distanceKm`, `arrivalUtc`, `surface`, `verticalProfile`, and `qualityFlags`. Missing numeric weather/elevation values serialize as JSON `null`, never zero. A null vertical profile means absent/unavailable; an empty array means no levels. Surface is an object whose individual measurements can be null. Quality flag wire names are `missingElevation`, `missingWeather`, `belowTerrain`, `outsideVerticalCoverage`, and `approximateHeightReference`.
+Each sample carries `latitude`, `longitude`, `terrainElevationM`, `distanceKm`, `arrivalUtc`, `surface`, `verticalProfile`, and `qualityFlags`. Missing numeric weather/elevation values serialize as JSON `null`, never zero. A null vertical profile means absent/unavailable; an empty array means no levels. When requested and available, `verticalProfile` contains values on a common 500 m altitude grid from 0 to 12,000 m. Each level includes `altitudeM`, temperature, relative humidity, wind speed/direction, and cloud cover; each measurement may be null where provider brackets are missing or outside coverage. Surface is an object whose individual measurements can be null. Quality flag wire names are `missingElevation`, `missingWeather`, `belowTerrain`, `outsideVerticalCoverage`, `approximateHeightReference`, and `verticalProfileUnavailable`.
 
 Units are explicit in property names: `C` for Celsius, `M` for metres, `Km` for kilometres, `Ms` for metres per second, `Mm` for millimetres, `Percent` for percentages, and `Degrees` for directions. `weatherCode` is a nullable WMO categorical code. Duration is seconds. Precipitation has nullable `precipitationIntervalStartUtc` and `precipitationIntervalEndUtc` fields so an accumulation retains its period. Mapping must supply both boundaries together when an accumulation is available.
 
-Metadata contains provider/model, retrieval time, nullable model-run time, elevation source, height reference, and attribution strings. See [provider decisions](providers.md) for interpretation. Domain types use F# options and units of measure; JSON DTOs use nullable values and plain numbers. Do not serialize domain types directly.
+Metadata contains provider/model, retrieval time, nullable model-run time, elevation source, terrain height reference, nullable `verticalProfileHeightReference`, and attribution strings. The latter identifies the approximate spherical-Earth conversion used for pressure geopotential heights. See [provider decisions](providers.md) and [vertical profiles](vertical-profiles.md) for interpretation. Domain types use F# options and units of measure; JSON DTOs use nullable values and plain numbers. Do not serialize domain types directly.
 
 ## Configuration
 
@@ -63,6 +63,6 @@ For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environm
 
 ## Verification
 
-The [meteogram](meteogram.md) is rendered from the stored forecast, with aligned surface panels, UTC arrival labels, distance labels, and provider attribution.
+The [meteogram](meteogram.md) is rendered from the stored forecast, with aligned surface panels, UTC arrival labels, distance labels, provider attribution, and an atmospheric temperature cross-section when vertical data is available.
 
-Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. HTTP integration tests exercise POST creation, GET retrieval, and SVG retrieval with fixture-backed providers, invalid input ProblemDetails, unknown and expired IDs, upstream failure mapping, provider-side cancellation, `/health`, and unknown routes. Renderer tests parse the SVG as XML and verify profile values, missing-data gaps, constant ranges, escaped metadata, and unique precipitation intervals.
+Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. HTTP integration tests exercise POST creation, GET retrieval, and surface and vertical SVG retrieval with fixture-backed providers, invalid input ProblemDetails, unknown and expired IDs, upstream failure mapping, provider-side cancellation, `/health`, and unknown routes. Renderer tests parse the SVG as XML and verify surface and vertical values, terrain masking, missing-data gaps, constant ranges, escaped metadata, and unique precipitation intervals. Interpolation tests cover common-grid vertical and temporal interpolation, wind vectors, missing brackets and terrain, and height conversion.

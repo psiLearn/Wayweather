@@ -41,9 +41,11 @@ type private TestElevationProvider(failure: AppError option) =
                 }))
         }
 
-type private FixtureHandler(body: string) =
+type private FixtureHandler(surfaceBody: string, verticalBody: string) =
     inherit HttpMessageHandler()
-    override _.SendAsync(_, _) =
+    override _.SendAsync(request, _) =
+        let query = Uri.UnescapeDataString(request.RequestUri.Query)
+        let body = if query.Contains("temperature_1000hPa", StringComparison.Ordinal) then verticalBody else surfaceBody
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(body)))
 
 type private BlockingElevationProvider(started: TaskCompletionSource<unit>, cancellationObserved: TaskCompletionSource<unit>) =
@@ -62,8 +64,9 @@ let private startForecastHost (clock: MutableClock) (elevationProvider: Elevatio
         services.AddSingleton<ForecastService.IClock>(clock) |> ignore
         services.AddSingleton<Elevation.IElevationProvider>(elevationProvider) |> ignore
         services.AddSingleton<Weather.IWeatherProvider>(fun provider ->
-            let body = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "surface.json"))
-            let client = new HttpClient(new FixtureHandler(body))
+            let surfaceBody = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "surface.json"))
+            let verticalBody = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pressure-levels.json"))
+            let client = new HttpClient(new FixtureHandler(surfaceBody, verticalBody))
             Weather.OpenMeteoWeatherProvider(client, provider.GetRequiredService<IOptions<WeatherApiOptions>>()) :> Weather.IWeatherProvider) |> ignore)
     do! app.StartAsync()
     let client = new HttpClient(BaseAddress = Uri(app.Urls |> Seq.exactlyOne))
@@ -112,6 +115,11 @@ let ``POST creates a forecast that GET retrieves`` () = task {
     Assert.Equal(created.Headers.Location.OriginalString, document.RootElement.GetProperty("resultUrl").GetString())
     let chartUrl = document.RootElement.GetProperty("meteogramUrl").GetString()
     Assert.Equal($"/api/v1/route-forecasts/{id}/meteogram.svg", chartUrl)
+    let createdSample = document.RootElement.GetProperty("samples").[0]
+    let verticalProfile = createdSample.GetProperty("verticalProfile")
+    let verticalReference = document.RootElement.GetProperty("metadata").GetProperty("verticalProfileHeightReference")
+    Assert.Equal(JsonValueKind.Null, verticalProfile.ValueKind)
+    Assert.Equal(JsonValueKind.Null, verticalReference.ValueKind)
     use! retrieved = client.GetAsync created.Headers.Location
     Assert.Equal(HttpStatusCode.OK, retrieved.StatusCode)
     let! retrievedBody = retrieved.Content.ReadAsStringAsync()
@@ -123,6 +131,35 @@ let ``POST creates a forecast that GET retrieves`` () = task {
     let! svg = chart.Content.ReadAsStringAsync()
     let chartDocument = XDocument.Parse svg
     Assert.Equal("svg", chartDocument.Root.Name.LocalName)
+}
+
+[<Fact>]
+let ``vertical profile request returns pressure cross section and matching SVG`` () = task {
+    let clock = MutableClock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero))
+    let! app, client = startForecastHost clock (TestElevationProvider(None) :> Elevation.IElevationProvider)
+    use lifetime = app :> System.IAsyncDisposable
+    use client = client
+    let json = requestJson.Replace("\"averageSpeedKmh\":5", "\"averageSpeedKmh\":5,\"includeVerticalProfile\":true")
+    use content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+    use! response = client.PostAsync("/api/v1/route-forecasts", content)
+    Assert.Equal(HttpStatusCode.Created, response.StatusCode)
+    let! body = response.Content.ReadAsStringAsync()
+    use document = JsonDocument.Parse body
+    let firstSample = document.RootElement.GetProperty("samples")[0]
+    let profile = firstSample.GetProperty("verticalProfile")
+    Assert.Equal(JsonValueKind.Array, profile.ValueKind)
+    Assert.Equal(25, profile.GetArrayLength())
+    Assert.Equal("spherical-earth-msl (approximate; terrain origin assumed coincident)",
+        document.RootElement.GetProperty("metadata").GetProperty("verticalProfileHeightReference").GetString())
+    Assert.Contains("approximateHeightReference", firstSample.GetProperty("qualityFlags").EnumerateArray() |> Seq.map _.GetString())
+    let id = document.RootElement.GetProperty("id").GetString()
+    use! chart = client.GetAsync($"/api/v1/route-forecasts/{id}/meteogram.svg")
+    let! svg = chart.Content.ReadAsStringAsync()
+    let chartDocument = XDocument.Parse svg
+    Assert.Contains(chartDocument.Descendants(XName.Get("rect", "http://www.w3.org/2000/svg")), fun cell ->
+        match cell.Attribute(XName.Get "data-series") with
+        | null -> false
+        | attribute -> attribute.Value = "verticalTemperature")
 }
 
 [<Fact>]

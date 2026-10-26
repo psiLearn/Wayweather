@@ -10,7 +10,7 @@ Initial assumptions: the client supplies the complete route geometry; travel fol
 
 - **Route:** accept a GeoJSON LineString first, then GPX import. GeoJSON coordinates are longitude, latitude. Optional later routing between waypoints should use an OSM-based routing provider; straight lines between waypoints are not road or hiking routes.
 - **Terrain:** use Open-Meteo's elevation endpoint, backed by Copernicus GLO-90. Batch up to 100 positions per request. OSM `ele` tags are sparse feature metadata, not a continuous terrain model. Record source and vertical reference; do not silently combine GPS ellipsoid heights with terrain heights.
-- **Weather:** use Open-Meteo surface variables for ground travel. For the vertical profile, select a model supporting the required pressure-level temperature, humidity, wind, and geopotential height. Verify coverage and variables in an integration spike before fixing the model.
+- **Weather:** use Open-Meteo surface variables for ground travel and the verified `gfs_global` model for pressure-level temperature, humidity, wind, geopotential height, and cloud cover. The [provider spike](docs/providers.md) records the saved response fixtures, coverage, units, height conventions, and tested levels.
 - Include data attribution in responses and charts. The free Open-Meteo service is for non-commercial use and has usage limits; make provider URL, credentials, batching, and concurrency configurable.
 
 ## Processing pipeline
@@ -221,13 +221,14 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 ### Step 10 — Add the atmospheric vertical profile
 
-- [ ] Extend provider requests and domain responses with the pressure-level fields verified in step 2; fetch them only when `includeVerticalProfile` is true.
-- [ ] Choose and document a common altitude grid and height reference for cross-section output.
-- [ ] At each forecast time, mask below-terrain levels and interpolate valid bracketing levels onto the output grid; then interpolate in time to arrival.
-- [ ] Interpolate wind using vector components and preserve missing or unsupported levels without extrapolation.
-- [ ] Define partial-result behavior: if optional vertical data is unavailable, retain surface results with explicit warnings and gaps; never fabricate a vertical profile.
-- [ ] Add the altitude/temperature cross-section to the SVG, with terrain masking and optional cloud shading when supported.
-- [ ] Test vertical and temporal interpolation independently, height-reference conversion, below-ground masking, missing terrain, and surface-only requests.
+- [x] Extend provider requests and domain responses with the pressure-level fields verified in step 2; fetch them only when `includeVerticalProfile` is true.
+- [x] Choose and document a common altitude grid and height reference for cross-section output.
+- [x] At each forecast time, mask below-terrain levels and interpolate valid bracketing levels onto the output grid; then interpolate in time to arrival.
+- [x] Interpolate wind using vector components and preserve missing or unsupported levels without extrapolation.
+- [x] Define partial-result behavior: if optional vertical data is unavailable, retain surface results with explicit warnings and gaps; never fabricate a vertical profile.
+- [x] Add the altitude/temperature cross-section to the SVG, with terrain masking and optional cloud shading when supported.
+- [x] Test vertical and temporal interpolation independently, height-reference conversion, below-ground masking, missing terrain, and surface-only requests.
+- [x] Render a representative vertical-profile chart in headless Microsoft Edge and inspect cross-section, terrain mask, labels, and footer.
 
 **Done when:** requesting a vertical profile returns altitude-resolved weather and a matching cross-section without changing surface forecast semantics.
 

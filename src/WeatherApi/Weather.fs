@@ -12,6 +12,16 @@ open Domain
 
 module Weather =
     type HourlyWeather = { TimeUtc: DateTimeOffset; Weather: SurfaceWeather }
+    type PressureLevelWeather = {
+        PressureHpa: int
+        GeopotentialHeightM: float option
+        TemperatureC: float option
+        RelativeHumidityPercent: float option
+        WindSpeed: float<m/s> option
+        WindDirectionDegrees: float option
+        CloudCoverPercent: float option
+    }
+    type HourlyVerticalWeather = { TimeUtc: DateTimeOffset; Levels: PressureLevelWeather list }
     type Metadata = {
         Provider: string
         Model: string
@@ -31,8 +41,16 @@ module Weather =
         member this.Hours = this.Values
         member this.Metadata = this.Source
 
+    type VerticalSeries = private {
+        RouteSample: TimedSample
+        Values: HourlyVerticalWeather list
+    } with
+        member this.Sample = this.RouteSample
+        member this.Hours = this.Values
+
     type IWeatherProvider =
         abstract GetSurface: TimedSample list * CancellationToken -> Task<Result<SurfaceSeries list, AppError>>
+        abstract GetVertical: TimedSample list * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
 
     [<CLIMutable>]
     type LocationDto = {
@@ -49,6 +67,12 @@ module Weather =
         "temperature_2m"; "apparent_temperature"; "precipitation"; "precipitation_probability"
         "wind_speed_10m"; "wind_direction_10m"; "wind_gusts_10m"; "weather_code"
     ]
+    let private pressureLevels = [1000; 925; 850; 700; 500; 300]
+    let private verticalFields =
+        pressureLevels
+        |> List.collect (fun level ->
+            [ for name in ["temperature"; "relative_humidity"; "wind_speed"; "wind_direction"; "geopotential_height"; "cloud_cover"] do
+                  yield $"{name}_{level}hPa" ])
     let private bad message = Error(ProviderUnavailable ("Weather response: " + message))
     let private traverse parse values =
         List.fold (fun state value ->
@@ -138,7 +162,7 @@ module Weather =
                 WeatherCode = value "weather_code" |> Option.map int
             } }) times rows
 
-    let private covers arrival hours =
+    let private covers arrival (hours: HourlyWeather list) =
         let present hour = hour.Weather.TemperatureC.IsSome
         (hours |> List.exists (fun hour -> hour.TimeUtc = arrival && present hour))
         || (hours |> List.pairwise |> List.exists (fun (a, b) -> a.TimeUtc < arrival && arrival < b.TimeUtc && present a && present b))
@@ -169,6 +193,87 @@ module Weather =
                                 else ["Open-Meteo"; "Weather model: " + model]
                         }
                     }))
+
+    let private verticalConversion (field: string) (unitName: string) : Result<float -> float, AppError> =
+        match field, unitName with
+        | field, "°C" when field.StartsWith("temperature_") -> Ok id
+        | field, "°F" when field.StartsWith("temperature_") -> Ok(fun value -> (value - 32.0) / 1.8)
+        | field, "%" when field.StartsWith("relative_humidity_") || field.StartsWith("cloud_cover_") -> Ok id
+        | field, "m/s" when field.StartsWith("wind_speed_") -> Ok id
+        | field, "km/h" when field.StartsWith("wind_speed_") -> Ok(fun value -> value / 3.6)
+        | field, "mph" when field.StartsWith("wind_speed_") -> Ok(fun value -> value * 0.44704)
+        | field, "kn" when field.StartsWith("wind_speed_") -> Ok(fun value -> value * 1852.0 / 3600.0)
+        | field, "°" when field.StartsWith("wind_direction_") -> Ok id
+        | field, "m" when field.StartsWith("geopotential_height_") -> Ok id
+        | _ -> bad ("Unsupported or missing units for " + field + ".")
+
+    let private parseVerticalColumn (count: int) (dto: LocationDto) (field: string) =
+        match lookup field dto.hourly with
+        | None -> Ok(field, List.replicate count None)
+        | Some values when values.ValueKind = JsonValueKind.Array && values.GetArrayLength() = count ->
+            match lookup field dto.hourly_units with
+            | None -> bad ("Missing units for " + field + ".")
+            | Some unitName ->
+                verticalConversion field unitName
+                |> Result.bind (fun convert -> values.EnumerateArray() |> Seq.toList |> traverse (parseNumber convert))
+                |> Result.bind (fun parsed ->
+                    let inRange = function
+                        | None -> true
+                        | Some value when field.StartsWith("relative_humidity_") || field.StartsWith("cloud_cover_") -> value >= 0.0 && value <= 100.0
+                        | Some value when field.StartsWith("wind_speed_") || field.StartsWith("geopotential_height_") -> value >= 0.0
+                        | Some value when field.StartsWith("wind_direction_") -> value >= 0.0 && value <= 360.0
+                        | Some _ -> true
+                    if parsed |> List.exists (inRange >> not) then bad ("Out-of-range measurement for " + field + ".")
+                    else Ok(field, parsed))
+        | _ -> bad ("Misaligned array for " + field + ".")
+
+    let private makeVerticalHours (times: DateTimeOffset list) (columns: (string * float option list) list) =
+        let rows =
+            columns |> List.fold (fun rows (field, values) ->
+                List.map2 (fun row value -> Map.add field value row) rows values) (List.replicate times.Length Map.empty)
+        List.map2 (fun time row ->
+            let value field = Map.tryFind field row |> Option.flatten
+            { TimeUtc = time
+              Levels =
+                pressureLevels
+                |> List.map (fun pressure ->
+                    let key name = $"{name}_{pressure}hPa"
+                    { PressureHpa = pressure
+                      GeopotentialHeightM = value (key "geopotential_height")
+                      TemperatureC = value (key "temperature")
+                      RelativeHumidityPercent = value (key "relative_humidity")
+                      WindSpeed = value (key "wind_speed") |> Option.map (fun speed -> speed * 1.0<m/s>)
+                      WindDirectionDegrees = value (key "wind_direction")
+                      CloudCoverPercent = value (key "cloud_cover") }) }) times rows
+
+    let private parseVerticalLocation index sample dto =
+        if isNull (box dto) || not dto.latitude.HasValue || not dto.longitude.HasValue
+           || not (Double.IsFinite dto.latitude.Value && Double.IsFinite dto.longitude.Value)
+           || abs dto.latitude.Value > 90.0 || abs dto.longitude.Value > 180.0
+           || (dto.location_id.HasValue && dto.location_id.Value <> index) then
+            bad "Invalid vertical location metadata or location order."
+        else
+            parseTimes dto
+            |> Result.bind (fun times ->
+                verticalFields |> traverse (parseVerticalColumn times.Length dto)
+                |> Result.map (makeVerticalHours times)
+                |> Result.map (fun hours -> { RouteSample = sample; Values = hours }))
+
+    let private parseVerticalResponse (samples: TimedSample list) body =
+        try
+            use document = JsonDocument.Parse(body: string)
+            let locations =
+                match document.RootElement.ValueKind with
+                | JsonValueKind.Object -> [document.RootElement]
+                | JsonValueKind.Array -> document.RootElement.EnumerateArray() |> Seq.toList
+                | _ -> []
+            if locations.Length <> samples.Length then bad "Vertical location count mismatch."
+            else
+                List.zip samples locations |> List.indexed
+                |> traverse (fun (index, (sample, json)) ->
+                    let dto = JsonSerializer.Deserialize<LocationDto>(json.GetRawText())
+                    parseVerticalLocation index sample dto)
+        with :? JsonException -> bad "Malformed vertical JSON or incompatible property type."
 
     let private parseResponse model (samples: TimedSample list) body =
         try
@@ -201,14 +306,14 @@ module Weather =
             if last > DateTimeOffset.MaxValue.AddHours(-1.0) then Error(MissingCoverage "Arrival cannot be bracketed within the supported timestamp range.")
             else Ok { Samples = samples; Start = start; End = last.AddHours(1.0) }
 
-    let private requestUri (options: WeatherApiOptions) batch =
+    let private requestUri (options: WeatherApiOptions) requestedFields batch =
         let numbers (select: TimedSample -> float) = batch.Samples |> List.map (fun sample -> (select sample).ToString("R", CultureInfo.InvariantCulture)) |> String.concat ","
         let elevations = batch.Samples |> List.choose _.TerrainElevation
         let parameters = [
             "latitude", numbers (fun sample -> sample.Position.Latitude)
             "longitude", numbers (fun sample -> sample.Position.Longitude)
             "models", options.WeatherModel
-            "hourly", String.concat "," fields
+            "hourly", String.concat "," requestedFields
             "timezone", "UTC"
             "temperature_unit", "celsius"
             "wind_speed_unit", "ms"
@@ -225,30 +330,30 @@ module Weather =
 
     type OpenMeteoWeatherProvider(client: HttpClient, configured: IOptions<WeatherApiOptions>) =
         let options = configured.Value
-        let fetchBatch batch (ct: CancellationToken) = task {
+        let fetchBatch requestedFields parse batch (ct: CancellationToken) = task {
             use deadline = CancellationTokenSource.CreateLinkedTokenSource(ct)
             deadline.CancelAfter(TimeSpan.FromSeconds(float options.RequestTimeoutSeconds))
             try
-                use request = new HttpRequestMessage(HttpMethod.Get, requestUri options batch)
+                use request = new HttpRequestMessage(HttpMethod.Get, requestUri options requestedFields batch)
                 use! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
                 if not response.IsSuccessStatusCode then return Error(ProviderUnavailable "Weather provider returned an unsuccessful HTTP response.")
                 else
                     let! body = response.Content.ReadAsStringAsync(deadline.Token)
                     deadline.Token.ThrowIfCancellationRequested()
-                    return parseResponse options.WeatherModel batch.Samples body
+                    return parse batch.Samples body
             with
             | :? OperationCanceledException when ct.IsCancellationRequested -> return raise (OperationCanceledException(ct))
             | :? OperationCanceledException -> return Error(ProviderTimeout "Weather provider request timed out.")
             | :? HttpRequestException -> return Error(ProviderUnavailable "Weather provider could not be reached.")
         }
-        let rec fetchAll batches (ct: CancellationToken) accumulated = task {
+        let rec fetchAll requestedFields parse batches (ct: CancellationToken) accumulated = task {
             ct.ThrowIfCancellationRequested()
             match batches with
             | [] -> return Ok(accumulated |> List.rev |> List.concat)
             | batch :: remaining ->
-                match! fetchBatch batch ct with
+                match! fetchBatch requestedFields parse batch ct with
                 | Error issue -> return Error issue
-                | Ok values -> return! fetchAll remaining ct (values :: accumulated)
+                | Ok values -> return! fetchAll requestedFields parse remaining ct (values :: accumulated)
         }
         interface IWeatherProvider with
             member _.GetSurface(samples, ct) = task {
@@ -263,5 +368,19 @@ module Weather =
                 else
                     match samples |> List.chunkBySize options.ForecastBatchSize |> traverse prepareBatch with
                     | Error issue -> return Error issue
-                    | Ok batches -> return! fetchAll batches ct []
+                    | Ok batches -> return! fetchAll fields (parseResponse options.WeatherModel) batches ct []
+            }
+            member _.GetVertical(samples, ct) = task {
+                ct.ThrowIfCancellationRequested()
+                let issues = Configuration.validate options
+                if not issues.IsEmpty then return Error(Validation(issues |> List.map (fun message -> { Field = "weather"; Message = message })))
+                elif samples |> List.exists (fun sample ->
+                    not (Double.IsFinite sample.Position.Latitude && Double.IsFinite sample.Position.Longitude)
+                    || abs sample.Position.Latitude > 90.0 || abs sample.Position.Longitude > 180.0
+                    || (sample.TerrainElevation |> Option.exists (float >> Double.IsFinite >> not))) then
+                    return Error(Validation [{ Field = "samples"; Message = "Invalid weather sample coordinates or elevation." }])
+                else
+                    match samples |> List.chunkBySize options.ForecastBatchSize |> traverse prepareBatch with
+                    | Error issue -> return Error issue
+                    | Ok batches -> return! fetchAll verticalFields parseVerticalResponse batches ct []
             }

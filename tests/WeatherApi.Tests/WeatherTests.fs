@@ -68,6 +68,7 @@ let ``request includes both coordinates and upper hour for final arrival`` () = 
         Assert.Contains("start_hour=2026-10-20T21:00", query)
         Assert.Contains("end_hour=2026-10-20T23:00", query)
         Assert.Contains("wind_speed_unit=ms", query)
+        Assert.DoesNotContain("temperature_1000hPa", query)
         Task.FromResult(jsonResponse (fixture())))
     use client = new HttpClient(handler)
     let input = samples |> List.mapi (fun index value -> { value with ArrivalUtc = value.ArrivalUtc.AddHours(float index) })

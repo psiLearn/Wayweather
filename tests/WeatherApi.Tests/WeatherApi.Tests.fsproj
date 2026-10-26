@@ -10,6 +10,7 @@
     <Compile Include="RouteTests.fs" />
     <Compile Include="ElevationTests.fs" />
     <Compile Include="WeatherTests.fs" />
+    <Compile Include="VerticalTests.fs" />
     <Compile Include="InterpolationTests.fs" />
     <Compile Include="ForecastServiceTests.fs" />
     <Compile Include="ForecastStoreTests.fs" />
@@ -27,6 +28,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\WeatherApi\WeatherApi.fsproj" />
     <None Include="Fixtures/surface.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures/pressure-levels.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
