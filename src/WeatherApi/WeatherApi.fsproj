@@ -8,6 +8,7 @@
     <Compile Include="Domain.fs" />
     <Compile Include="Configuration.fs" />
     <Compile Include="Contracts.fs" />
+    <Compile Include="Route.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

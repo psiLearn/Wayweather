@@ -147,12 +147,14 @@ Contract details and configuration: [docs/contracts.md](docs/contracts.md).
 
 ### Step 4 — Calculate route distance and arrival times
 
-- [ ] Implement consecutive-duplicate removal and geodesic segment distance in `Route.fs`.
-- [ ] Build cumulative distances from every original segment; normalize longitude differences across the antimeridian.
-- [ ] Compute sample spacing as `min(1 km, speedKmh * 0.25 hours)`, using configurable values.
-- [ ] Interpolate sample positions along the supplied geometry, preserving the first and last positions and rejecting results above the configured sample cap.
-- [ ] Calculate each sample's arrival from cumulative distance and speed using UTC `DateTimeOffset` values. Reject unrepresentable durations.
-- [ ] Test distance against an independent known reference, endpoint preservation, duplicate points, antimeridian routes, offset conversion, and the two-hour timing example.
+- [x] Implement consecutive-duplicate removal and geodesic segment distance in `Route.fs`.
+- [x] Build cumulative distances from every original segment; normalize longitude differences across the antimeridian.
+- [x] Compute sample spacing as `min(1 km, speedKmh * 0.25 hours)`, using configurable values.
+- [x] Interpolate sample positions along the supplied geometry, preserving the first and last positions and rejecting results above the configured sample cap.
+- [x] Calculate each sample's arrival from cumulative distance and speed using UTC `DateTimeOffset` values. Reject unrepresentable durations.
+- [x] Test distance against an independent known reference, endpoint preservation, duplicate points, antimeridian routes, offset conversion, and the two-hour timing example.
+
+Calculation details and limitations: [docs/routes.md](docs/routes.md).
 
 **Done when:** a route produces deterministic, ordered positions, distances, and arrival times without provider access.
 
