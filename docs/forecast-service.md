@@ -1,6 +1,6 @@
 # Surface forecast interpolation and orchestration (step 7)
 
-`ForecastService.create env request cancellationToken` validates the configured request limits, creates a timed route, enriches its samples with terrain elevation, retrieves surface weather and returns a `Domain.Forecast`. The production `ForecastService.Environment` is composed by dependency injection. Its small provider and clock capabilities can be substituted independently in tests. A forecast endpoint and result storage are added in later steps.
+`ForecastService.create env request cancellationToken` validates the configured request limits, creates a timed route, enriches its samples with terrain elevation, retrieves surface weather and returns a `Domain.Forecast`. The production `ForecastService.Environment` is composed by dependency injection. Its small provider and clock capabilities can be substituted independently in tests. The [HTTP API](contracts.md) stores successful forecasts in the bounded in-memory result store and maps typed failures to ProblemDetails.
 
 ## Interpolation rules
 

@@ -21,6 +21,7 @@ type WeatherApiOptions() =
     member val ElevationCacheMinutes = 1440 with get, set
     member val ForecastCacheMinutes = 30 with get, set
     member val ResultTtlMinutes = 60 with get, set
+    member val MaxStoredResults = 1000 with get, set
 
 module Configuration =
     // CancelAfter supports at most UInt32.MaxValue - 1 milliseconds.
@@ -48,6 +49,7 @@ module Configuration =
             "ElevationCacheMinutes", options.ElevationCacheMinutes > 0, "must be positive."
             "ForecastCacheMinutes", options.ForecastCacheMinutes > 0, "must be positive."
             "ResultTtlMinutes", options.ResultTtlMinutes > 0, "must be positive."
+            "MaxStoredResults", options.MaxStoredResults > 0, "must be positive."
         ]
         |> List.choose (fun (field, valid, message) ->
             if valid then None else Some $"WeatherApi:{field} {message}")

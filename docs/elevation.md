@@ -1,6 +1,6 @@
 # Terrain enrichment (step 5)
 
-`Elevation.IElevationProvider.Enrich(samples, cancellationToken)` returns a task containing `Result<EnrichedSample list, AppError>`. The host registers `OpenMeteoElevationProvider` as a typed HttpClient adapter. It is ready for later forecast orchestration; no forecast HTTP endpoint is exposed yet.
+`Elevation.IElevationProvider.Enrich(samples, cancellationToken)` returns a task containing `Result<EnrichedSample list, AppError>`. The host registers `OpenMeteoElevationProvider` as a typed HttpClient adapter. The [forecast service](forecast-service.md) uses it before requesting surface weather.
 
 ## Behavior
 

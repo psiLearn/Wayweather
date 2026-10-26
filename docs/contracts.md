@@ -1,6 +1,6 @@
-# Contracts and configuration (step 3)
+# HTTP contracts and configuration
 
-`Contracts.parseRequest maxVertices json` converts JSON to `Result<Domain.RouteRequest, Domain.AppError>` without network calls. Only `/health` is exposed over HTTP today; forecast endpoints and domain-to-response mapping are future work.
+`Contracts.parseRequest maxVertices json` converts JSON to `Result<Domain.RouteRequest, Domain.AppError>` without network calls. `POST /api/v1/route-forecasts` calculates a surface forecast and stores it; `GET /api/v1/route-forecasts/{id}` retrieves it while active. `GET /health` reports host liveness only.
 
 ## Request
 
@@ -24,11 +24,11 @@ The date is illustrative. The weather adapter validates coverage against the ret
 - The vertex count is bounded before conversion. The separate [route calculation](routes.md) enforces sampling limits; the [weather adapter](weather.md) checks actual returned arrival coverage.
 - JSON uses shared web defaults: camelCase output and case-insensitive property matching on input. Numeric strings are rejected. Unknown properties are ignored.
 
-Malformed JSON and incompatible property types produce `MalformedJson`. Missing values or invalid domain values produce `Validation` with field-specific issues. Additional domain cases cover missing forecast coverage, provider failure, provider timeout, and unknown result IDs. HTTP error mapping is planned for step 8.
+Malformed JSON and incompatible property types produce `MalformedJson`. Missing values or invalid domain values produce `Validation` with field-specific issues. Additional domain cases cover missing forecast coverage, provider failure, provider timeout, and unknown result IDs. HTTP failures use `application/problem+json` with `type`, `title`, `status`, `detail`, and an `errors` object for validation fields. Statuses are 400 for malformed JSON, 422 for validation or missing coverage, 404 for unknown/expired IDs, 502 for provider failures, and 504 for provider timeouts. Caller cancellation is propagated through the request token.
 
 ## Response types
 
-`ForecastResponseDto` defines `id`, `totalDistanceKm`, `durationSeconds`, `samples`, `metadata`, `expiresAtUtc`, and `meteogramUrl`. The latter may be null until chart generation exists. IDs are UUID strings. Timestamps serialize as ISO 8601; future response mapping must normalize all timestamps to UTC.
+`ForecastResponseDto` defines `id`, `resultUrl`, `totalDistanceKm`, `durationSeconds`, `samples`, `metadata`, `expiresAtUtc`, and `meteogramUrl`. Creation returns HTTP 201 and a `Location` header containing the same retrieval URL. `meteogramUrl` is null until chart generation exists. IDs are UUID strings. Timestamps serialize as ISO 8601 and are normalized to UTC.
 
 Each sample carries `latitude`, `longitude`, `terrainElevationM`, `distanceKm`, `arrivalUtc`, `surface`, `verticalProfile`, and `qualityFlags`. Missing numeric weather/elevation values serialize as JSON `null`, never zero. A null vertical profile means absent/unavailable; an empty array means no levels. Surface is an object whose individual measurements can be null. Quality flag wire names are `missingElevation`, `missingWeather`, `belowTerrain`, `outsideVerticalCoverage`, and `approximateHeightReference`.
 
@@ -50,16 +50,17 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | ForecastBaseUrl | https://api.open-meteo.com/v1/forecast | Absolute HTTPS URL without embedded user credentials |
 | WeatherModel | gfs_global | Nonempty model selector |
 | ApiKey | empty | Optional; provide through secrets/environment configuration |
-| ElevationBatchSize | 100 | 1â€“100 |
+| ElevationBatchSize | 100 | 1–100 |
 | ForecastBatchSize | 2 | Positive; conservatively matches verified batching |
-| RequestTimeoutSeconds | 30 | 1â€“4,294,967 seconds; bounded by the cancellation timer |
+| RequestTimeoutSeconds | 30 | 1–4,294,967 seconds; bounded by the cancellation timer |
 | MaxConcurrency | 4 | Positive |
 | ElevationCacheMinutes | 1440 | Positive |
 | ForecastCacheMinutes | 30 | Positive |
 | ResultTtlMinutes | 60 | Positive |
+| MaxStoredResults | 1000 | Positive; maximum active in-memory forecast count |
 
-For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. The [elevation adapter](elevation.md) consumes the elevation URL, batch size, API key, and timeout. The [weather adapter](weather.md) consumes forecast URL/model, batch size, API key, and timeout. Caches, concurrency control, and result storage are not implemented yet. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
+For example, use `WeatherApi__MaxVertices=5000` or `WeatherApi__ApiKey` environment variables to override settings. Do not commit credentials. Route sampling consumes the vertex/sample limits and distance/time gaps through `Route.samplingOptions`. The [elevation adapter](elevation.md) consumes the elevation URL, batch size, API key, and timeout. The [weather adapter](weather.md) consumes forecast URL/model, batch size, API key, and timeout. The result store is process-local, bounded by `MaxStoredResults`, and expires results after `ResultTtlMinutes`; it removes expired entries on access/insertion and evicts the soonest-expiring entry when full. Restarting the process clears all results; multiple instances need a shared store. `parseRequest` takes the configured vertex limit explicitly and does not resolve dependencies itself.
 
 ## Verification
 
-Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. Existing host tests continue to verify `/health` and unknown routes.
+Run `dotnet test`. Contract tests cover valid input, geographic bounds, malformed/missing geometry, duplicate locations, invalid timestamps and speeds, nonfinite DTO values, vertex limits, nullable output, and configuration validation. HTTP integration tests exercise POST creation and GET retrieval with fixture-backed providers, invalid input ProblemDetails, unknown and expired IDs, upstream failure mapping, provider-side cancellation, `/health`, and unknown routes.

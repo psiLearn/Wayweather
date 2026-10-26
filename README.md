@@ -1,6 +1,6 @@
 # WeatherApp
 
-F# / Giraffe route weather API. The host, provider verification, contracts, timed route calculation, terrain elevation adapter, surface weather retrieval, interpolation, and forecast orchestration are complete; HTTP forecast endpoints are planned in [PLAN.md](PLAN.md). See [provider decisions](docs/providers.md), [contracts](docs/contracts.md), [route calculation](docs/routes.md), [terrain enrichment](docs/elevation.md), [surface weather](docs/weather.md), and [forecast orchestration](docs/forecast-service.md).
+F# / Giraffe route weather API. The host, provider verification, request contracts, timed route calculation, terrain elevation, surface weather retrieval, interpolation, forecast orchestration, and POST/GET result endpoints are implemented. Results are held in a bounded in-memory store; SVG meteograms and vertical weather profiles remain planned in [PLAN.md](PLAN.md). See [provider decisions](docs/providers.md), [HTTP/API contracts](docs/contracts.md), [route calculation](docs/routes.md), [terrain enrichment](docs/elevation.md), [surface weather](docs/weather.md), and [forecast orchestration](docs/forecast-service.md).
 
 Requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`).
 
@@ -12,5 +12,7 @@ dotnet run --project src/WeatherApi --no-launch-profile -- --urls http://localho
 ```
 
 `GET http://localhost:5080/health` returns HTTP 200 with `{"status":"healthy"}`. This endpoint checks that the host is running; it does not check external weather providers. Unknown routes return HTTP 404.
+
+Create a forecast with `POST /api/v1/route-forecasts` using the request shown in [the API contract](docs/contracts.md). A successful response is HTTP 201, includes a `Location` header and `resultUrl`, and can be retrieved with `GET /api/v1/route-forecasts/{id}`. Errors use `application/problem+json`. Forecasts expire after `WeatherApi:ResultTtlMinutes`; process restart clears them, and the store evicts the soonest-expiring live result when `WeatherApi:MaxStoredResults` is reached. `meteogramUrl` remains null until the SVG endpoint is implemented.
 
 Logging is configured through `src/WeatherApi/appsettings.json` and standard ASP.NET Core configuration. Tests start the actual host on an ephemeral loopback port and do not call external services.

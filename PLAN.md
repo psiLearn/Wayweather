@@ -35,7 +35,7 @@ Use POST for route-sized inputs. GET retrieves previously calculated results.
 
 | Endpoint | Behavior |
 | --- | --- |
-| `POST /api/v1/route-forecasts` | Calculate and store a short-lived result; return JSON with an ID and chart URL |
+| `POST /api/v1/route-forecasts` | Calculate and store a short-lived result; return JSON with an ID and retrieval URL (chart URL added with SVG support) |
 | `GET /api/v1/route-forecasts/{id}` | Retrieve route positions, heights, arrival times, weather, and metadata |
 | `GET /api/v1/route-forecasts/{id}/meteogram.svg` | Return an SVG meteogram |
 | `GET /health` | Report service health |
@@ -56,7 +56,7 @@ Example request:
 
 Each result contains total distance and duration; samples with latitude, longitude, terrain elevation, distance, UTC arrival, surface weather, and optional vertical levels; explicit units; provider/model and retrieval metadata; quality flags; attribution; and expiry time. The departure example is illustrative and must be replaced with a date within forecast coverage.
 
-Use ProblemDetails errors: 400 for malformed requests, 422 for invalid route parameters or unsupported forecast coverage, 404 for expired/unknown IDs, 429 for local rate limits, and 502/504 for upstream failure/timeout. Optional missing weather fields produce gaps and warnings; a complete upstream failure produces an error.
+Use ProblemDetails errors: 400 for malformed requests, 422 for invalid route parameters or unsupported forecast coverage, 404 for expired/unknown IDs, and 502/504 for upstream failure/timeout. Add 429 responses when the local rate limit is implemented in step 11. Optional missing weather fields produce gaps and warnings; a complete upstream failure produces an error.
 
 ## Meteogram
 
@@ -198,12 +198,12 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 ### Step 8 — Expose and store forecast results
 
-- [ ] Add a bounded in-memory result store with opaque IDs, TTL expiry, and an injectable clock for tests.
-- [ ] Implement `POST /api/v1/route-forecasts` in `HttpHandlers.fs`; calculate synchronously, store the result, and return HTTP 201 with a `Location` header, result ID, and retrieval URLs.
-- [ ] Implement `GET /api/v1/route-forecasts/{id}` and return HTTP 404 for unknown or expired IDs.
-- [ ] Map typed failures to the ProblemDetails statuses defined above and propagate request cancellation.
-- [ ] Return a chart URL only once the SVG endpoint is implemented in the next step.
-- [ ] Add integration tests with fake providers for creation, retrieval, invalid input, expiry, and provider failures.
+- [x] Add a bounded in-memory result store with opaque IDs, TTL expiry, and an injectable clock for tests.
+- [x] Implement `POST /api/v1/route-forecasts` in `HttpHandlers.fs`; calculate synchronously, store the result, and return HTTP 201 with a `Location` header, result ID, and retrieval URLs.
+- [x] Implement `GET /api/v1/route-forecasts/{id}` and return HTTP 404 for unknown or expired IDs.
+- [x] Map typed failures to the ProblemDetails statuses defined above and propagate request cancellation.
+- [x] Return a chart URL only once the SVG endpoint is implemented in the next step.
+- [x] Add integration tests with fake providers for creation, retrieval, invalid input, expiry, and provider failures.
 
 **Done when:** an HTTP client can create and retrieve a surface route forecast without live services during tests.
 

@@ -103,6 +103,9 @@ let ``configuration defaults are valid and invalid limits are rejected`` () =
     options.MaxSamples <- 1
     Assert.False(Configuration.isValid options)
     options.MaxSamples <- 200
+    options.MaxStoredResults <- 0
+    Assert.False(Configuration.isValid options)
+    options.MaxStoredResults <- 1000
     options.ForecastBaseUrl <- "http://example.com"
     Assert.False(Configuration.isValid options)
 

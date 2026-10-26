@@ -1,6 +1,6 @@
 # Surface weather retrieval (step 6)
 
-`Weather.IWeatherProvider.GetSurface(samples, cancellationToken)` retrieves normalized hourly series for timed samples. The host registers a typed `OpenMeteoWeatherProvider`. The [forecast service](forecast-service.md) interpolates the series at route arrival times; forecast HTTP endpoints are not implemented yet.
+`Weather.IWeatherProvider.GetSurface(samples, cancellationToken)` retrieves normalized hourly series for timed samples. The host registers a typed `OpenMeteoWeatherProvider`. The [forecast service](forecast-service.md) interpolates the series at route arrival times; the resulting surface profile is available through the [POST/GET forecast API](contracts.md).
 
 ## Requests and coverage
 
@@ -28,7 +28,7 @@ Metadata includes the configured model, retrieval UTC time, returned grid positi
 
 Caller cancellation propagates as `OperationCanceledException`; request deadlines become `ProviderTimeout`. The token is passed to both sending and body reading. HTTP and transport failures become `ProviderUnavailable`. A failed batch aborts the operation without exposing partial success. Credentials and raw provider error bodies are not included in typed errors.
 
-Timeouts apply per batch, including body reading. An overall operation deadline can be supplied through the caller token. Caching, retries, parallelism, and HTTP error mapping are later work.
+Timeouts apply per batch, including body reading. An overall operation deadline can be supplied through the caller token. Caching, retries, and parallel provider requests are later work; the HTTP boundary maps typed provider failures to ProblemDetails.
 
 ## Verification
 

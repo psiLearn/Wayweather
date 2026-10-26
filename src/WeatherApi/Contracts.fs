@@ -71,6 +71,7 @@ module Contracts =
         Samples: SampleDto array
         Metadata: MetadataDto
         ExpiresAtUtc: DateTimeOffset
+        ResultUrl: string
         MeteogramUrl: string
     }
 
@@ -152,3 +153,69 @@ module Contracts =
         else
             try JsonSerializer.Deserialize<ForecastRequestDto>(json, jsonOptions) |> validate maxVertices
             with :? JsonException -> Error(MalformedJson "The request body does not match the JSON contract.")
+
+    let private nullable = function Some value -> Nullable value | None -> Nullable()
+
+    let private qualityFlag = function
+        | QualityFlag.MissingElevation -> "missingElevation"
+        | QualityFlag.MissingWeather -> "missingWeather"
+        | QualityFlag.BelowTerrain -> "belowTerrain"
+        | QualityFlag.OutsideVerticalCoverage -> "outsideVerticalCoverage"
+        | QualityFlag.ApproximateHeightReference -> "approximateHeightReference"
+
+    let toResponse (forecast: Forecast) : ForecastResponseDto =
+        {
+            Id = forecast.Id
+            TotalDistanceKm = float forecast.Distance
+            DurationSeconds = float forecast.Duration
+            Samples =
+                forecast.Samples
+                |> List.map (fun sample ->
+                    {
+                        Latitude = sample.RouteSample.Position.Latitude
+                        Longitude = sample.RouteSample.Position.Longitude
+                        TerrainElevationM = sample.RouteSample.TerrainElevation |> Option.map float |> nullable
+                        DistanceKm = float sample.RouteSample.Distance
+                        ArrivalUtc = sample.RouteSample.ArrivalUtc.ToUniversalTime()
+                        Surface =
+                            {
+                                TemperatureC = nullable sample.Surface.TemperatureC
+                                ApparentTemperatureC = nullable sample.Surface.ApparentTemperatureC
+                                PrecipitationMm = nullable sample.Surface.PrecipitationMm
+                                PrecipitationProbabilityPercent = nullable sample.Surface.PrecipitationProbabilityPercent
+                                PrecipitationIntervalStartUtc = nullable sample.Surface.PrecipitationIntervalStartUtc
+                                PrecipitationIntervalEndUtc = nullable sample.Surface.PrecipitationIntervalEndUtc
+                                WindSpeedMs = sample.Surface.WindSpeed |> Option.map float |> nullable
+                                WindDirectionDegrees = nullable sample.Surface.WindDirectionDegrees
+                                WindGustsMs = sample.Surface.WindGusts |> Option.map float |> nullable
+                                WeatherCode = sample.Surface.WeatherCode |> Option.map Nullable |> Option.defaultValue (Nullable())
+                            }
+                        VerticalProfile =
+                            sample.VerticalProfile
+                            |> Option.map (List.map (fun level ->
+                                {
+                                    AltitudeM = float level.Altitude
+                                    TemperatureC = nullable level.TemperatureC
+                                    RelativeHumidityPercent = nullable level.RelativeHumidityPercent
+                                    WindSpeedMs = level.WindSpeed |> Option.map float |> nullable
+                                    WindDirectionDegrees = nullable level.WindDirectionDegrees
+                                    CloudCoverPercent = nullable level.CloudCoverPercent
+                                }) >> List.toArray)
+                            |> Option.defaultValue null
+                        QualityFlags = sample.QualityFlags |> List.map qualityFlag |> List.toArray
+                    })
+                |> List.toArray
+            Metadata =
+                {
+                    Provider = forecast.Metadata.Provider
+                    Model = forecast.Metadata.Model
+                    RetrievedAtUtc = forecast.Metadata.RetrievedAtUtc.ToUniversalTime()
+                    ModelRunUtc = nullable (forecast.Metadata.ModelRunUtc |> Option.map _.ToUniversalTime())
+                    ElevationSource = forecast.Metadata.ElevationSource
+                    HeightReference = forecast.Metadata.HeightReference
+                    Attribution = forecast.Metadata.Attribution |> List.toArray
+                }
+            ExpiresAtUtc = forecast.ExpiresAtUtc.ToUniversalTime()
+            ResultUrl = $"/api/v1/route-forecasts/{forecast.Id:D}"
+            MeteogramUrl = null
+        }
