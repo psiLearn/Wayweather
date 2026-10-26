@@ -82,6 +82,79 @@ let private startForecastHost (clock: MutableClock) (elevationProvider: Elevatio
     return app, client
 }
 
+let private property (name: string) (element: JsonElement) =
+    let mutable value = Unchecked.defaultof<JsonElement>
+    if element.ValueKind = JsonValueKind.Object && element.TryGetProperty(name, &value) then Some value else None
+
+let private openApiSchema (document: JsonDocument) (name: string) : JsonElement =
+    document.RootElement.GetProperty("components").GetProperty("schemas").GetProperty(name)
+
+let private validateOpenApiSchema (document: JsonDocument) (schema: JsonElement) (value: JsonElement) =
+    let rec validate (schema: JsonElement) (value: JsonElement) =
+        match property "$ref" schema with
+        | Some reference ->
+            let schemaName = reference.GetString().Split('/') |> Array.last
+            validate (openApiSchema document schemaName) value
+        | None ->
+            match property "oneOf" schema with
+            | Some alternatives ->
+                let matching = alternatives.EnumerateArray() |> Seq.tryFind (fun alternative -> schemaTypeMatches alternative value)
+                Assert.True(matching.IsSome, "Value does not match any OpenAPI oneOf alternative.")
+                matching |> Option.iter (fun alternative -> validate alternative value)
+            | None ->
+                match property "type" schema with
+                | Some allowedTypes -> Assert.True(schemaTypeMatches schema value, $"Value kind {value.ValueKind} does not match the OpenAPI schema type {allowedTypes}.")
+                | None -> ()
+                match property "enum" schema with
+                | Some allowedValues -> Assert.Contains(value.GetRawText(), allowedValues.EnumerateArray() |> Seq.map _.GetRawText())
+                | None -> ()
+                match property "required" schema, property "properties" schema with
+                | Some required, Some properties when value.ValueKind = JsonValueKind.Object ->
+                    for name in required.EnumerateArray() do
+                        Assert.True((property (name.GetString()) value).IsSome, $"Required OpenAPI property '{name.GetString()}' is missing.")
+                    for definition in properties.EnumerateObject() do
+                        property definition.Name value |> Option.iter (validate definition.Value)
+                | _ -> ()
+                if value.ValueKind = JsonValueKind.Array then
+                    match property "prefixItems" schema, property "items" schema with
+                    | Some prefixItems, _ ->
+                        let items = value.EnumerateArray() |> Seq.toArray
+                        prefixItems.EnumerateArray()
+                        |> Seq.iteri (fun index itemSchema -> if index < items.Length then validate itemSchema items[index])
+                    | None, Some itemSchema -> value.EnumerateArray() |> Seq.iter (validate itemSchema)
+                    | _ -> ()
+    and schemaTypeMatches (schema: JsonElement) (value: JsonElement) =
+        let expected =
+            match property "type" schema with
+            | Some value when value.ValueKind = JsonValueKind.String -> [value.GetString()]
+            | Some value when value.ValueKind = JsonValueKind.Array -> value.EnumerateArray() |> Seq.map _.GetString() |> Seq.toList
+            | _ -> []
+        let actual =
+            match value.ValueKind with
+            | JsonValueKind.Object -> "object"
+            | JsonValueKind.Array -> "array"
+            | JsonValueKind.String -> "string"
+            | JsonValueKind.Number when value.TryGetInt64() |> fst -> "integer"
+            | JsonValueKind.Number -> "number"
+            | JsonValueKind.True | JsonValueKind.False -> "boolean"
+            | JsonValueKind.Null -> "null"
+            | _ -> "undefined"
+        expected.IsEmpty || expected |> List.contains actual || (actual = "integer" && expected |> List.contains "number")
+    validate schema value
+
+let private openApiResponse (document: JsonDocument) (path: string) (methodName: string) (statusCode: string) : JsonElement =
+    document.RootElement.GetProperty("paths").GetProperty(path).GetProperty(methodName).GetProperty("responses").GetProperty(statusCode)
+
+let private assertResponseDocumented (document: JsonDocument) (path: string) (methodName: string) (statusCode: string) (contentType: string) =
+    let response = openApiResponse document path methodName statusCode
+    let response =
+        match property "$ref" response with
+        | Some reference ->
+            let responseName = reference.GetString().Split('/') |> Array.last
+            document.RootElement.GetProperty("components").GetProperty("responses").GetProperty(responseName)
+        | None -> response
+    Assert.True((property "content" response |> Option.exists (fun content -> property contentType content |> Option.isSome)), $"{methodName.ToUpperInvariant()} {path} does not declare {statusCode} {contentType}.")
+
 [<Theory>]
 [<InlineData("/health", 200, "status", "healthy")>]
 [<InlineData("/missing", 404, "error", "Not found")>]
@@ -105,6 +178,51 @@ let ``host serves health JSON and rejects unknown routes``
         use document = JsonDocument.Parse(body)
         Assert.Equal(expectedValue, document.RootElement.GetProperty(propertyName).GetString())
     }
+
+[<Fact>]
+let ``OpenAPI examples and response schemas match the Giraffe endpoints`` () = task {
+    let openApiPath = Path.Combine(AppContext.BaseDirectory, "docs", "openapi.json")
+    use contract = JsonDocument.Parse(File.ReadAllText openApiPath)
+    Assert.Equal("3.1.0", contract.RootElement.GetProperty("openapi").GetString())
+
+    let routes = contract.RootElement.GetProperty("paths")
+    let postRoute = routes.GetProperty("/api/v1/route-forecasts").GetProperty("post")
+    let requestContent = postRoute.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
+    let example = requestContent.GetProperty("examples").GetProperty("withVerticalProfile").GetProperty("value")
+    validateOpenApiSchema contract (openApiSchema contract "ForecastRequest") example
+
+    for status in ["400"; "413"; "422"; "429"; "502"; "504"] do
+        assertResponseDocumented contract "/api/v1/route-forecasts" "post" status "application/problem+json"
+    assertResponseDocumented contract "/health" "get" "200" "application/json"
+    assertResponseDocumented contract "/api/v1/route-forecasts/{id}" "get" "200" "application/json"
+    assertResponseDocumented contract "/api/v1/route-forecasts/{id}" "get" "404" "application/problem+json"
+    assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "200" "image/svg+xml"
+    assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "404" "application/problem+json"
+
+    let clock = MutableClock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero))
+    let! app, client = startForecastHost clock (TestElevationProvider(None) :> Elevation.IElevationProvider)
+    use lifetime = app :> System.IAsyncDisposable
+    use client = client
+    use! health = client.GetAsync("/health")
+    Assert.Equal(HttpStatusCode.OK, health.StatusCode)
+    assertResponseDocumented contract "/health" "get" "200" health.Content.Headers.ContentType.MediaType
+    use content = new StringContent(example.GetRawText(), System.Text.Encoding.UTF8, "application/json")
+    use! created = client.PostAsync("/api/v1/route-forecasts", content)
+    Assert.Equal(HttpStatusCode.Created, created.StatusCode)
+    Assert.Equal("application/json", created.Content.Headers.ContentType.MediaType)
+    assertResponseDocumented contract "/api/v1/route-forecasts" "post" "201" created.Content.Headers.ContentType.MediaType
+    let! responseBody = created.Content.ReadAsStringAsync()
+    use response = JsonDocument.Parse responseBody
+    validateOpenApiSchema contract (openApiSchema contract "ForecastResponse") response.RootElement
+
+    use! retrieved = client.GetAsync created.Headers.Location
+    Assert.Equal(HttpStatusCode.OK, retrieved.StatusCode)
+    assertResponseDocumented contract "/api/v1/route-forecasts/{id}" "get" "200" retrieved.Content.Headers.ContentType.MediaType
+    let chartUrl = response.RootElement.GetProperty("meteogramUrl").GetString()
+    use! chart = client.GetAsync chartUrl
+    Assert.Equal("image/svg+xml", chart.Content.Headers.ContentType.MediaType)
+    assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "200" chart.Content.Headers.ContentType.MediaType
+}
 
 [<Fact>]
 let ``POST creates a forecast that GET retrieves`` () = task {
@@ -225,6 +343,10 @@ let ``forecast POST enforces configured per-client rate limit`` () = task {
     use! second = client.PostAsync("/api/v1/route-forecasts", secondContent)
     Assert.Equal(enum<HttpStatusCode> 429, second.StatusCode)
     Assert.Equal("application/problem+json", second.Content.Headers.ContentType.MediaType)
+    use contract = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "docs", "openapi.json")))
+    let! body = second.Content.ReadAsStringAsync()
+    use problem = JsonDocument.Parse body
+    validateOpenApiSchema contract (openApiSchema contract "ProblemDetails") problem.RootElement
 }
 
 [<Fact>]

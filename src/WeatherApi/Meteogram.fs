@@ -55,22 +55,6 @@ module Meteogram =
                 let padding = max 1.0 (abs high * 0.12)
                 low - padding, high + padding
 
-    let private timeTicks (samples: ForecastSample array) =
-        let count = samples.Length
-        let tickCount = min 6 count
-        if tickCount = 0 then []
-        else
-            [ 0 .. tickCount - 1 ]
-            |> List.map (fun tick ->
-                let index =
-                    if tickCount = 1 then 0
-                    else tick * (count - 1) / (tickCount - 1)
-                let sample = samples[index]
-                let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
-                let distance = formatted (float sample.RouteSample.Distance)
-                let timeText = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
-                index, $"{timeText}Z / {distance} km")
-
     let private xPosition (samples: ForecastSample array) index =
         let duration = samples |> Array.tryLast |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc - samples[0].RouteSample.ArrivalUtc) |> Option.defaultValue TimeSpan.Zero
         let ratio =
@@ -79,6 +63,47 @@ module Meteogram =
             elif samples.Length = 1 then 0.5
             else float index / float (samples.Length - 1)
         plotLeft + max 0.0 (min 1.0 ratio) * plotWidth
+
+    let private timeTicks (samples: ForecastSample array) =
+        let count = samples.Length
+        let tickCount = min 6 count
+        if tickCount = 0 then []
+        else
+            let candidates =
+                [ 0 .. tickCount - 1 ]
+                |> List.map (fun tick ->
+                    let index =
+                        if tickCount = 1 then 0
+                        else tick * (count - 1) / (tickCount - 1)
+                    let sample = samples[index]
+                    let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
+                    let distance = formatted (float sample.RouteSample.Distance)
+                    let timeText = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
+                    index, $"{timeText}Z / {distance} km")
+            let labelBounds ((index, value): int * string) =
+                let x = xPosition samples index
+                let estimatedWidth = float value.Length * 6.2
+                if index = 0 then x, x + estimatedWidth
+                elif index = count - 1 then x - estimatedWidth, x
+                else x - estimatedWidth / 2.0, x + estimatedWidth / 2.0
+            match candidates with
+            | [] | [_] -> candidates
+            | first :: remaining ->
+                match List.rev remaining with
+                | [] -> [first]
+                | last :: reversedInternal ->
+                    let acceptedReversed =
+                        List.rev reversedInternal
+                        |> List.fold (fun accepted candidate ->
+                            match accepted with
+                            | previous :: _ ->
+                                let _, previousRight = labelBounds previous
+                                let candidateLeft, candidateRight = labelBounds candidate
+                                let lastLeft, _ = labelBounds last
+                                if candidateLeft >= previousRight + 8.0 && candidateRight + 8.0 <= lastLeft then candidate :: accepted
+                                else accepted
+                            | [] -> [candidate]) [first]
+                    List.rev acceptedReversed @ [last]
 
     let private addPanelFrame index title units low high =
         let top = panelY index

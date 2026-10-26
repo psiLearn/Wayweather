@@ -245,11 +245,11 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 ### Step 12 — Document and verify the complete API
 
-- [ ] Publish an OpenAPI contract for the Giraffe endpoints, including JSON examples, units, errors, nullable fields, and SVG responses; validate it against integration tests.
-- [ ] Add a README with SDK prerequisites, configuration, startup commands, a POST/GET/SVG walkthrough, assumptions, and provider attribution.
-- [ ] Add an opt-in live-provider smoke test using a departure time within current forecast coverage; keep normal tests deterministic and offline.
-- [ ] Run `dotnet build` and `dotnet test`, then manually inspect one surface-only chart and one vertical-profile chart.
-- [ ] Document in-memory storage loss on restart and the need for shared storage before multi-instance deployment.
+- [x] Publish an OpenAPI contract for the Giraffe endpoints, including JSON examples, units, errors, nullable fields, and SVG responses; validate it against integration tests.
+- [x] Add a README with SDK prerequisites, configuration, startup commands, a POST/GET/SVG walkthrough, assumptions, and provider attribution.
+- [x] Add an opt-in live-provider smoke test using a departure time within current forecast coverage; keep normal tests deterministic and offline.
+- [x] Run `dotnet build` and `dotnet test`, then manually inspect one surface-only chart and one vertical-profile chart.
+- [x] Document in-memory storage loss on restart and the need for shared storage before multi-instance deployment.
 
 **Done when:** a new developer can run the API and reproduce the full route-to-meteogram flow using the documentation, with all automated checks passing.
 

@@ -1,0 +1,252 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Route Weather API",
+    "version": "1.0.0",
+    "description": "Creates time-aware weather forecasts along a GeoJSON LineString and serves a route meteogram. Travel time assumes one constant average speed. Terrain elevation and weather are supplied by Open-Meteo. Results are process-local and expire."
+  },
+  "security": [],
+  "servers": [
+    { "url": "/", "description": "Relative to the API host; local development defaults to http://localhost:5080" }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Check host liveness",
+        "responses": {
+          "200": {
+            "description": "The API host is running. This does not check provider availability.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Health" },
+                "example": { "status": "healthy" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/route-forecasts": {
+      "post": {
+        "operationId": "createRouteForecast",
+        "summary": "Create a route forecast",
+        "description": "Coordinates use GeoJSON [longitude, latitude] order. Departure time is normalized to UTC. Average speed is assumed constant over the complete path. An optional vertical profile can fail without discarding the surface forecast.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ForecastRequest" },
+              "examples": {
+                "surfaceOnly": {
+                  "summary": "Surface forecast for a short route",
+                  "value": {
+                    "path": { "type": "LineString", "coordinates": [[13.405, 52.52], [13.406, 52.521]] },
+                    "departureTime": "2026-10-20T21:30:00Z",
+                    "averageSpeedKmh": 5,
+                    "includeVerticalProfile": false
+                  }
+                },
+                "withVerticalProfile": {
+                  "summary": "Request pressure-level weather and the cross-section",
+                  "value": {
+                    "path": { "type": "LineString", "coordinates": [[13.405, 52.52], [13.406, 52.521]] },
+                    "departureTime": "2026-10-20T21:30:00Z",
+                    "averageSpeedKmh": 5,
+                    "includeVerticalProfile": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Forecast created and stored until expiresAtUtc.",
+            "headers": {
+              "Location": {
+                "description": "Relative URL of the stored forecast resource.",
+                "schema": { "type": "string", "format": "uri-reference" }
+              }
+            },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ForecastResponse" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/MalformedRequest" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "422": { "$ref": "#/components/responses/ValidationFailure" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/ProviderFailure" },
+          "504": { "$ref": "#/components/responses/ProviderTimeout" }
+        }
+      }
+    },
+    "/api/v1/route-forecasts/{id}": {
+      "parameters": [ { "$ref": "#/components/parameters/ForecastId" } ],
+      "get": {
+        "operationId": "getRouteForecast",
+        "summary": "Retrieve a stored route forecast",
+        "responses": {
+          "200": {
+            "description": "The active forecast.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ForecastResponse" } } }
+          },
+          "404": { "$ref": "#/components/responses/ForecastNotFound" }
+        }
+      }
+    },
+    "/api/v1/route-forecasts/{id}/meteogram.svg": {
+      "parameters": [ { "$ref": "#/components/parameters/ForecastId" } ],
+      "get": {
+        "operationId": "getRouteMeteogram",
+        "summary": "Render the route meteogram as SVG",
+        "responses": {
+          "200": {
+            "description": "SVG weather panels aligned to route arrival time and distance. Vertical temperature cross-section is present when requested and available.",
+            "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "404": { "$ref": "#/components/responses/ForecastNotFound" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ForecastId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "UUID of a forecast in this API process.",
+        "schema": { "type": "string", "format": "uuid" }
+      }
+    },
+    "responses": {
+      "MalformedRequest": { "description": "Malformed JSON request body.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } },
+      "RequestTooLarge": { "description": "Request body exceeds WeatherApi:MaxRequestBodyBytes.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } },
+      "ValidationFailure": { "description": "Invalid route parameters or unavailable forecast coverage.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } },
+      "RateLimited": { "description": "The client IP exceeded WeatherApi:MaxRequestsPerMinute.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } },
+      "ForecastNotFound": { "description": "Forecast UUID is invalid, unknown, or expired.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } },
+      "ProviderFailure": { "description": "A required upstream provider failed.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } },
+      "ProviderTimeout": { "description": "A required upstream provider exceeded its per-batch deadline.", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "required": ["status"],
+        "properties": { "status": { "type": "string", "const": "healthy" } },
+        "additionalProperties": false
+      },
+      "ForecastRequest": {
+        "type": "object",
+        "required": ["path", "departureTime", "averageSpeedKmh"],
+        "properties": {
+          "path": { "$ref": "#/components/schemas/LineString" },
+          "departureTime": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,7})?(?:Z|[+-]\\d{2}:\\d{2})$", "description": "Timestamp with seconds and Z or an explicit offset; normalized to UTC." },
+          "averageSpeedKmh": { "type": "number", "exclusiveMinimum": 0, "description": "Assumed constant speed in kilometres per hour." },
+          "includeVerticalProfile": { "type": "boolean", "default": false }
+        },
+        "additionalProperties": true
+      },
+      "LineString": {
+        "type": "object",
+        "required": ["type", "coordinates"],
+        "properties": {
+          "type": { "type": "string", "const": "LineString" },
+          "coordinates": {
+            "type": "array", "minItems": 2, "maxItems": 10000,
+            "description": "Positions in [longitude, latitude] degrees; maxItems follows the default MaxVertices and is configurable.",
+            "items": { "type": "array", "prefixItems": [{ "type": "number", "minimum": -180, "maximum": 180 }, { "type": "number", "minimum": -90, "maximum": 90 }], "minItems": 2, "maxItems": 2 }
+          }
+        }
+      },
+      "ForecastResponse": {
+        "type": "object",
+        "required": ["id", "totalDistanceKm", "durationSeconds", "samples", "metadata", "expiresAtUtc", "resultUrl", "meteogramUrl"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "totalDistanceKm": { "type": "number", "minimum": 0, "description": "Route length in kilometres." },
+          "durationSeconds": { "type": "number", "minimum": 0, "description": "Estimated travel duration in seconds." },
+          "samples": { "type": "array", "items": { "$ref": "#/components/schemas/RouteSample" } },
+          "metadata": { "$ref": "#/components/schemas/ForecastMetadata" },
+          "expiresAtUtc": { "type": "string", "format": "date-time" },
+          "resultUrl": { "type": "string", "format": "uri-reference" },
+          "meteogramUrl": { "type": "string", "format": "uri-reference" }
+        },
+        "additionalProperties": false
+      },
+      "RouteSample": {
+        "type": "object",
+        "required": ["latitude", "longitude", "terrainElevationM", "distanceKm", "arrivalUtc", "surface", "verticalProfile", "qualityFlags"],
+        "properties": {
+          "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+          "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+          "terrainElevationM": { "type": ["number", "null"], "description": "Terrain elevation in metres; null when unavailable." },
+          "distanceKm": { "type": "number", "minimum": 0, "description": "Distance from route start in kilometres." },
+          "arrivalUtc": { "type": "string", "format": "date-time" },
+          "surface": { "$ref": "#/components/schemas/SurfaceWeather" },
+          "verticalProfile": { "oneOf": [{ "type": "array", "items": { "$ref": "#/components/schemas/VerticalLevel" } }, { "type": "null" }], "description": "Null when not requested or unavailable; otherwise values on the 0–12000 m, 500 m grid." },
+          "qualityFlags": { "type": "array", "items": { "type": "string", "enum": ["missingElevation", "missingWeather", "belowTerrain", "outsideVerticalCoverage", "approximateHeightReference", "verticalProfileUnavailable"] } }
+        },
+        "additionalProperties": false
+      },
+      "SurfaceWeather": {
+        "type": "object",
+        "required": ["temperatureC", "apparentTemperatureC", "precipitationMm", "precipitationProbabilityPercent", "precipitationIntervalStartUtc", "precipitationIntervalEndUtc", "windSpeedMs", "windDirectionDegrees", "windGustsMs", "weatherCode"],
+        "properties": {
+          "temperatureC": { "type": ["number", "null"], "description": "Degrees Celsius." },
+          "apparentTemperatureC": { "type": ["number", "null"], "description": "Degrees Celsius." },
+          "precipitationMm": { "type": ["number", "null"], "description": "Hourly accumulation in millimetres." },
+          "precipitationProbabilityPercent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "precipitationIntervalStartUtc": { "type": ["string", "null"], "format": "date-time" },
+          "precipitationIntervalEndUtc": { "type": ["string", "null"], "format": "date-time" },
+          "windSpeedMs": { "type": ["number", "null"], "minimum": 0, "description": "Metres per second." },
+          "windDirectionDegrees": { "type": ["number", "null"], "minimum": 0, "maximum": 360 },
+          "windGustsMs": { "type": ["number", "null"], "minimum": 0, "description": "Metres per second." },
+          "weatherCode": { "type": ["integer", "null"], "minimum": 0, "maximum": 99, "description": "WMO weather code." }
+        },
+        "additionalProperties": false
+      },
+      "VerticalLevel": {
+        "type": "object",
+        "required": ["altitudeM", "temperatureC", "relativeHumidityPercent", "windSpeedMs", "windDirectionDegrees", "cloudCoverPercent"],
+        "properties": {
+          "altitudeM": { "type": "number", "minimum": 0, "maximum": 12000, "multipleOf": 500 },
+          "temperatureC": { "type": ["number", "null"], "description": "Degrees Celsius." },
+          "relativeHumidityPercent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "windSpeedMs": { "type": ["number", "null"], "minimum": 0, "description": "Metres per second." },
+          "windDirectionDegrees": { "type": ["number", "null"], "minimum": 0, "maximum": 360 },
+          "cloudCoverPercent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+        },
+        "additionalProperties": false
+      },
+      "ForecastMetadata": {
+        "type": "object",
+        "required": ["provider", "model", "retrievedAtUtc", "modelRunUtc", "elevationSource", "heightReference", "verticalProfileHeightReference", "attribution"],
+        "properties": {
+          "provider": { "type": "string" },
+          "model": { "type": "string" },
+          "retrievedAtUtc": { "type": "string", "format": "date-time" },
+          "modelRunUtc": { "type": ["string", "null"], "format": "date-time" },
+          "elevationSource": { "type": "string" },
+          "heightReference": { "type": "string" },
+          "verticalProfileHeightReference": { "type": ["string", "null"] },
+          "attribution": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "required": ["type", "title", "status", "detail", "errors"],
+        "properties": {
+          "type": { "type": "string", "format": "uri-reference" },
+          "title": { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "errors": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

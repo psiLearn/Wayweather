@@ -30,6 +30,7 @@
     <ProjectReference Include="..\..\src\WeatherApi\WeatherApi.fsproj" />
     <None Include="Fixtures/surface.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures/pressure-levels.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\openapi.json" Link="docs\openapi.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

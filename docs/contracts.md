@@ -2,6 +2,10 @@
 
 `Contracts.parseRequest maxVertices json` converts JSON to `Result<Domain.RouteRequest, Domain.AppError>` without network calls. `POST /api/v1/route-forecasts` calculates and stores a route forecast with surface weather and optional vertical profiles; `GET /api/v1/route-forecasts/{id}` retrieves it while active. `GET /health` reports host liveness only.
 
+The complete wire contract is published as [OpenAPI 3.1](openapi.json). Integration tests submit its vertical-profile request example to the actual Giraffe host and validate the returned JSON shape and the documented JSON/SVG response media types.
+
+The opt-in [live-provider smoke script](../scripts/live-provider-smoke.ps1) uses a departure two hours from current UTC time, exercises surface-only and vertical-profile POST/GET/SVG flows, and saves the returned charts under `artifacts/live-smoke`. Normal tests do not contact external providers.
+
 ## Request
 
 ```json

@@ -117,7 +117,35 @@ let ``renderer limits arrival and distance labels on dense routes`` () =
             match node.Attribute(XName.Get "data-axis-label") with
             | null -> false
             | attribute -> attribute.Value = "arrival-distance")
-    Assert.Equal(6, labels.Length)
+    Assert.InRange(labels.Length, 2, 6)
+
+[<Fact>]
+let ``renderer spaces arrival and distance labels on short routes`` () =
+    let samples =
+        [0 .. 8]
+        |> List.map (fun index ->
+            { sample index with
+                RouteSample = {
+                    (sample index).RouteSample with
+                        Distance = float index * 2.0<km>
+                        ArrivalUtc = departure.AddMinutes(float index * 20.0)
+                } })
+    let document = Meteogram.render (forecast samples) |> XDocument.Parse
+    let labels =
+        descendants "text" document
+        |> Array.filter (fun node -> node.Attribute(XName.Get "data-axis-label") <> null)
+    let bounds (label: XElement) : float * float =
+        let x = Double.Parse(label.Attribute(XName.Get "x").Value, Globalization.CultureInfo.InvariantCulture)
+        let width = float label.Value.Length * 6.2
+        match label.Attribute(XName.Get "text-anchor").Value with
+        | "start" -> x, x + width
+        | "end" -> x - width, x
+        | _ -> x - width / 2.0, x + width / 2.0
+    let adjacentPairs = labels |> Array.pairwise
+    Assert.All(adjacentPairs, fun (left, right) ->
+        let _, leftEdge = bounds left
+        let rightEdge, _ = bounds right
+        Assert.True(rightEdge >= leftEdge + 8.0, $"Axis labels overlap: '{left.Value}' and '{right.Value}'."))
 
 [<Fact>]
 let ``renderer keeps endpoint labels and series legends separated`` () =

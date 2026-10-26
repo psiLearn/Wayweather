@@ -2,7 +2,7 @@
 
 F# / Giraffe route weather API. The host, provider verification, request contracts, timed route calculation, terrain elevation, surface and pressure-level weather retrieval, interpolation, forecast orchestration, POST/GET endpoints, and SVG meteogram are implemented. Results are held in a bounded in-memory store. See [provider decisions](docs/providers.md), [HTTP/API contracts](docs/contracts.md), [meteogram](docs/meteogram.md), [vertical profiles](docs/vertical-profiles.md), [route calculation](docs/routes.md), [terrain enrichment](docs/elevation.md), [weather providers](docs/weather.md), and [forecast orchestration](docs/forecast-service.md).
 
-Requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`).
+Requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`) and PowerShell for the optional live smoke script.
 
 ```powershell
 dotnet restore
@@ -14,5 +14,11 @@ dotnet run --project src/WeatherApi --no-launch-profile -- --urls http://localho
 `GET http://localhost:5080/health` returns HTTP 200 with `{"status":"healthy"}`. This endpoint checks that the host is running; it does not check external weather providers. Unknown routes return HTTP 404.
 
 Create a forecast with `POST /api/v1/route-forecasts` using the request shown in [the API contract](docs/contracts.md). Set `includeVerticalProfile` to `true` to request pressure-level data and the atmospheric temperature cross-section. A successful response is HTTP 201, includes a `Location` header and `resultUrl`, and can be retrieved with `GET /api/v1/route-forecasts/{id}`. Its `meteogramUrl` returns the SVG chart. Errors use `application/problem+json`; unavailable optional vertical data is reported with sample quality flags while surface results remain available. Forecasts expire after `WeatherApi:ResultTtlMinutes`; process restart clears them, and the store evicts the soonest-expiring live result when `WeatherApi:MaxStoredResults` is reached.
+
+The route timing model assumes one constant `averageSpeedKmh` for the entire path; it does not account for stops, slope, or changing speed. The API uses Open-Meteo for weather and Copernicus DEM GLO-90 elevation with EGM2008 vertical reference. Forecast responses include provider attribution. See the versioned [OpenAPI contract](docs/openapi.json) and the detailed [provider notes](docs/providers.md).
+
+You can override settings with environment variables, for example `$env:WeatherApi__MaxVertices = "5000"` or `$env:WeatherApi__ApiKey = "your-key"`; use local secrets for credentials and do not commit them. Defaults and supported limits are in [the API contract](docs/contracts.md).
+
+To run an opt-in live-provider check after starting the API, use `./scripts/live-provider-smoke.ps1 -RunLive`. It selects a departure two hours from the current UTC time, creates both surface-only and vertical-profile forecasts, retrieves each result, checks the SVG response, and saves the charts under the ignored `artifacts/live-smoke` directory. The script makes real requests to the configured public providers; ordinary tests remain offline and deterministic.
 
 Logging is configured through `src/WeatherApi/appsettings.json` and standard ASP.NET Core configuration. The host assigns `X-Correlation-ID`, records request/provider duration, cache hit/miss, and failure metrics through .NET `ActivitySource` and `Meter`, caps JSON bodies with `WeatherApi:MaxRequestBodyBytes`, and applies a per-IP fixed-window limit using `WeatherApi:MaxRequestsPerMinute`. `WeatherApi:MaxConcurrency` bounds simultaneous provider calls; bounded TTL caches coalesce identical requests and use separate elevation and forecast keys, caching successful parsed responses only. Transient provider failures receive bounded retries that respect `Retry-After`; each batch deadline covers gate waiting, retries, and response-body reading. All caches and forecast results are process-local; a multi-instance deployment needs shared storage and coordinated limits. Tests start the actual host on an ephemeral loopback port and do not call external services.
