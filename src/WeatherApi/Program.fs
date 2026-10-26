@@ -18,6 +18,8 @@ let createApp (args: string array) =
         fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     builder.Services.AddHttpClient<Weather.IWeatherProvider, Weather.OpenMeteoWeatherProvider>(
         fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
+    builder.Services.AddSingleton<ForecastService.IClock, ForecastService.SystemClock>() |> ignore
+    builder.Services.AddTransient<ForecastService.Environment>() |> ignore
     let app = builder.Build()
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}

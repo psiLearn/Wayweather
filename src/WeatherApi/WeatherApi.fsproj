@@ -11,6 +11,8 @@
     <Compile Include="Route.fs" />
     <Compile Include="Elevation.fs" />
     <Compile Include="Weather.fs" />
+    <Compile Include="Interpolation.fs" />
+    <Compile Include="ForecastService.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

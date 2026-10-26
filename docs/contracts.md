@@ -16,10 +16,11 @@
 The date is illustrative. The weather adapter validates coverage against the returned forecast series.
 
 - `path`, `departureTime`, and `averageSpeedKmh` are required. An omitted `includeVerticalProfile` defaults to false.
+- The surface forecast service currently rejects `includeVerticalProfile: true`; pressure-level data is planned for step 10.
 - Coordinates contain exactly two JSON numbers in **longitude, latitude** order. Altitude coordinates are deliberately unsupported in this ground-route contract; elevation will come from the provider.
 - Longitude is within [-180, 180], latitude within [-90, 90]. All coordinates and speeds must be finite; speed must be positive.
 - At least two geographically distinct positions are required. +180 and -180 on the same latitude denote the same point, as do different longitudes at a pole. Consecutive duplicates elsewhere are accepted for later route normalization.
-- Departure uses `yyyy-MM-ddTHH:mm:ss`, optional 1â€“7 fractional digits, and either uppercase `Z` or an explicit `+HH:mm`/`-HH:mm` offset. Validation rejects impossible dates and normalizes to UTC.
+- Departure uses `yyyy-MM-ddTHH:mm:ss`, optional 1–7 fractional digits, and either uppercase `Z` or an explicit `+HH:mm`/`-HH:mm` offset. Validation rejects impossible dates and normalizes to UTC.
 - The vertex count is bounded before conversion. The separate [route calculation](routes.md) enforces sampling limits; the [weather adapter](weather.md) checks actual returned arrival coverage.
 - JSON uses shared web defaults: camelCase output and case-insensitive property matching on input. Numeric strings are rejected. Unknown properties are ignored.
 
@@ -31,7 +32,7 @@ Malformed JSON and incompatible property types produce `MalformedJson`. Missing 
 
 Each sample carries `latitude`, `longitude`, `terrainElevationM`, `distanceKm`, `arrivalUtc`, `surface`, `verticalProfile`, and `qualityFlags`. Missing numeric weather/elevation values serialize as JSON `null`, never zero. A null vertical profile means absent/unavailable; an empty array means no levels. Surface is an object whose individual measurements can be null. Quality flag wire names are `missingElevation`, `missingWeather`, `belowTerrain`, `outsideVerticalCoverage`, and `approximateHeightReference`.
 
-Units are explicit in property names: `C` for Celsius, `M` for metres, `Km` for kilometres, `Ms` for metres per second, `Mm` for millimetres, `Percent` for percentages, and `Degrees` for directions. Duration is seconds. Precipitation has nullable `precipitationIntervalStartUtc` and `precipitationIntervalEndUtc` fields so an accumulation retains its period. Mapping must supply both boundaries together when an accumulation is available.
+Units are explicit in property names: `C` for Celsius, `M` for metres, `Km` for kilometres, `Ms` for metres per second, `Mm` for millimetres, `Percent` for percentages, and `Degrees` for directions. `weatherCode` is a nullable WMO categorical code. Duration is seconds. Precipitation has nullable `precipitationIntervalStartUtc` and `precipitationIntervalEndUtc` fields so an accumulation retains its period. Mapping must supply both boundaries together when an accumulation is available.
 
 Metadata contains provider/model, retrieval time, nullable model-run time, elevation source, height reference, and attribution strings. See [provider decisions](providers.md) for interpretation. Domain types use F# options and units of measure; JSON DTOs use nullable values and plain numbers. Do not serialize domain types directly.
 

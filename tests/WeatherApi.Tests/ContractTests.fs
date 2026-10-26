@@ -91,6 +91,7 @@ let ``nullable response fields serialize as null with camelCase names`` () =
     Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("terrainElevationM").ValueKind)
     Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("verticalProfile").ValueKind)
     Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("surface").GetProperty("temperatureC").ValueKind)
+    Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("surface").GetProperty("weatherCode").ValueKind)
     Assert.Equal("2026-10-21T06:00:00+00:00", document.RootElement.GetProperty("arrivalUtc").GetString())
     let restored = JsonSerializer.Deserialize<SampleDto>(json, jsonOptions)
     Assert.False(restored.TerrainElevationM.HasValue)

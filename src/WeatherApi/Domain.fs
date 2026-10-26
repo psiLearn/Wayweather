@@ -32,6 +32,7 @@ module Domain =
         WindSpeed: float<m/s> option
         WindDirectionDegrees: float option
         WindGusts: float<m/s> option
+        WeatherCode: int option
     }
     type VerticalWeather = {
         Altitude: float<m>

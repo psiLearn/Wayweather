@@ -10,6 +10,8 @@
     <Compile Include="RouteTests.fs" />
     <Compile Include="ElevationTests.fs" />
     <Compile Include="WeatherTests.fs" />
+    <Compile Include="InterpolationTests.fs" />
+    <Compile Include="ForecastServiceTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 

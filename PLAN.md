@@ -185,12 +185,14 @@ Adapter behavior and verification: [docs/weather.md](docs/weather.md).
 
 ### Step 7 — Match weather to the timed route
 
-- [ ] Implement scalar time interpolation in `Interpolation.fs`, including exact timestamp matches.
-- [ ] Convert wind direction and speed to vector components before interpolation, then convert back using the provider's meteorological direction convention.
-- [ ] Associate precipitation with its documented accumulation interval; retain that interval in the result and avoid presenting repeated samples as independent rainfall totals.
-- [ ] Select categorical values with a documented nearest-time rule and flag unavailable values.
-- [ ] Add `ForecastService.fs` to coordinate validation, sampling, elevation enrichment, weather retrieval, and interpolation.
-- [ ] Test scalar midpoint values, wind crossing 359°/1°, missing brackets, exact boundaries, and upstream error propagation.
+- [x] Implement scalar time interpolation in `Interpolation.fs`, including exact timestamp matches.
+- [x] Convert wind direction and speed to vector components before interpolation, then convert back using the provider's meteorological direction convention.
+- [x] Associate precipitation with its documented accumulation interval; retain that interval in the result and avoid presenting repeated samples as independent rainfall totals.
+- [x] Select categorical values with a documented nearest-time rule and flag unavailable values.
+- [x] Add `ForecastService.fs` to coordinate validation, sampling, elevation enrichment, weather retrieval, and interpolation.
+- [x] Test scalar midpoint values, wind crossing 359°/1°, missing brackets, exact boundaries, and upstream error propagation.
+
+Implementation details and verification: [docs/forecast-service.md](docs/forecast-service.md).
 
 **Done when:** one service call produces a complete surface weather profile for a route and departure time.
 

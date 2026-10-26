@@ -31,6 +31,7 @@ module Contracts =
         WindSpeedMs: Nullable<float>
         WindDirectionDegrees: Nullable<float>
         WindGustsMs: Nullable<float>
+        WeatherCode: Nullable<int>
     }
     [<CLIMutable>]
     type VerticalWeatherDto = {

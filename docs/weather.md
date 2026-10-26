@@ -1,6 +1,6 @@
 # Surface weather retrieval (step 6)
 
-`Weather.IWeatherProvider.GetSurface(samples, cancellationToken)` retrieves normalized hourly series for timed samples. The host registers a typed `OpenMeteoWeatherProvider`. This is a service boundary; forecast HTTP endpoints and interpolation are not implemented yet.
+`Weather.IWeatherProvider.GetSurface(samples, cancellationToken)` retrieves normalized hourly series for timed samples. The host registers a typed `OpenMeteoWeatherProvider`. The [forecast service](forecast-service.md) interpolates the series at route arrival times; forecast HTTP endpoints are not implemented yet.
 
 ## Requests and coverage
 
@@ -8,7 +8,7 @@ Requests use `ForecastBaseUrl`, `WeatherModel`, `ForecastBatchSize`, `ApiKey`, a
 
 Each batch requests from the earliest arrival rounded down to the hour through one hour after the latest arrival's hour. Coordinates remain in input order. Requests specify UTC, Celsius, m/s, and mm. When every sample in a batch has terrain elevation, those heights are sent for downscaling. Otherwise the elevation parameter is omitted and the provider's default DEM applies to the entire batch; returned forecast elevation is preserved separately from route terrain.
 
-The seven requested variables are temperature, apparent temperature, precipitation, precipitation probability, wind speed, direction, and gusts. The selected model must support the requested variable names. GFS global is the verified default. Provider semantics for request time ranges, elevation downscaling, and hourly fields are documented in the [Open-Meteo API](https://open-meteo.com/en/docs/gfs-api).
+The requested variables are temperature, apparent temperature, precipitation, precipitation probability, wind speed, direction, gusts, and the optional categorical WMO weather code. The selected model must support the requested variable names. GFS global is the verified default. Provider semantics for request time ranges, elevation downscaling, and hourly fields are documented in the [Open-Meteo API](https://open-meteo.com/en/docs/gfs-api).
 
 A successful `SurfaceSeries` has a private representation and can only be created after validating arrival coverage. Its `Sample`, `Hours`, and `Metadata` members expose immutable domain values. A sample needs either a temperature value exactly at arrival or two adjacent hourly temperature values bracketing arrival. Null temperature at a required bracket or an arrival outside the returned series produces `MissingCoverage`. Values are never clamped or extrapolated.
 

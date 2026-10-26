@@ -47,7 +47,7 @@ module Weather =
 
     let private fields = [
         "temperature_2m"; "apparent_temperature"; "precipitation"; "precipitation_probability"
-        "wind_speed_10m"; "wind_direction_10m"; "wind_gusts_10m"
+        "wind_speed_10m"; "wind_direction_10m"; "wind_gusts_10m"; "weather_code"
     ]
     let private bad message = Error(ProviderUnavailable ("Weather response: " + message))
     let private traverse parse values =
@@ -68,6 +68,7 @@ module Weather =
         | "precipitation", "mm" -> Ok id
         | "precipitation", "inch" -> Ok(fun value -> value * 25.4)
         | "precipitation_probability", "%" | "wind_direction_10m", "°" -> Ok id
+        | "weather_code", "wmo code" -> Ok id
         | ("wind_speed_10m" | "wind_gusts_10m"), "m/s" -> Ok id
         | ("wind_speed_10m" | "wind_gusts_10m"), "km/h" -> Ok(fun value -> value / 3.6)
         | ("wind_speed_10m" | "wind_gusts_10m"), "mph" -> Ok(fun value -> value * 0.44704)
@@ -93,6 +94,11 @@ module Weather =
             | Some unitName ->
                 conversion field unitName
                 |> Result.bind (fun convert -> values.EnumerateArray() |> Seq.toList |> traverse (parseNumber convert))
+                |> Result.bind (fun parsed ->
+                    if field = "weather_code"
+                       && (parsed |> List.exists (Option.exists (fun value -> value < 0.0 || value > 99.0 || floor value <> value))) then
+                        bad "Invalid WMO weather code."
+                    else Ok parsed)
                 |> Result.map (fun values -> field, values)
         | _ -> bad ("Misaligned array for " + field + ".")
 
@@ -129,6 +135,7 @@ module Weather =
                 WindSpeed = value "wind_speed_10m" |> Option.map (fun value -> value * 1.0<m/s>)
                 WindDirectionDegrees = value "wind_direction_10m"
                 WindGusts = value "wind_gusts_10m" |> Option.map (fun value -> value * 1.0<m/s>)
+                WeatherCode = value "weather_code" |> Option.map int
             } }) times rows
 
     let private covers arrival hours =
