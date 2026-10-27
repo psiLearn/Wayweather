@@ -38,6 +38,20 @@ let client_converts_coordinates_to_geojson_longitude_latitude_order () =
     Assert.Equal<float>([| 13.405; 52.52 |], coordinates[0])
     Assert.Equal<float>([| 8.54; 47.37 |], coordinates[1])
 
+[<Fact>]
+let client_calculates_route_length_across_all_segments () =
+    let route = [
+        { Latitude = 0.0; Longitude = 0.0 }
+        { Latitude = 0.0; Longitude = 1.0 }
+        { Latitude = 1.0; Longitude = 1.0 }
+    ]
+    Assert.InRange(Planner.routeLengthKm route, 222.0, 223.0)
+    Assert.InRange(Planner.routeLengthKm [
+        { Latitude = 0.0; Longitude = 179.99 }
+        { Latitude = 0.0; Longitude = -179.99 }
+    ], 2.22, 2.23)
+    Assert.Equal(0.0, Planner.routeLengthKm [])
+
 [<Theory>]
 [<InlineData("5", 5.0)>]
 [<InlineData("0.5", 0.5)>]

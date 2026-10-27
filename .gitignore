@@ -4,6 +4,8 @@
 artifacts/
 src/WeatherApp.Client/node_modules/
 src/WeatherApp.Client/dist/
+src/WeatherApp.Client/test-results/
+src/WeatherApp.Client/playwright-report/
 src/WeatherApp.Client/src/*.fs.js
 src/WeatherApp.Client/src/*.fs.js.map
 

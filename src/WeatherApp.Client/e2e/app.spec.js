@@ -59,11 +59,94 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
   expect(submitted.path.coordinates.every((point) => Array.isArray(point) && point.length === 2)).toBe(true);
   expect(submitted.departureTime).toBe("2026-10-20T21:30:00Z");
   expect(submitted.averageSpeedKmh).toBe(4.5);
+  expect(submitted.sampleCount).toBe(25);
+  await expect(page.locator(".route-length strong")).toContainText("km");
 
   await page.getByRole("button", { name: "Switch to light theme" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+
+test("imports GPX routes, reports their length, and saves and reloads GeoJSON", async ({ page }, testInfo) => {
+  await mockTiles(page);
+  await page.goto("/");
+  await page.locator("#route-file").setInputFiles({
+    name: "test-route.gpx",
+    mimeType: "application/gpx+xml",
+    buffer: Buffer.from(`<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="52.52" lon="13.405"/><trkpt lat="52.53" lon="13.415"/></trkseg></trk></gpx>`)
+  });
+  const points = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
+  await expect(points).toHaveCount(2);
+  await expect(page.locator(".route-length strong")).toContainText("km");
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save" }).click();
+  const savedRoute = await download;
+  expect(savedRoute.suggestedFilename()).toBe("wayweather-route.geojson");
+  const savedRoutePath = testInfo.outputPath(savedRoute.suggestedFilename());
+  await savedRoute.saveAs(savedRoutePath);
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.locator("#route-file").setInputFiles(savedRoutePath);
+  await expect(points).toHaveCount(2);
+  await expect(points.nth(0)).toContainText("52.52000, 13.40500");
+});
+
+test("imports a GeoJSON LineString", async ({ page }) => {
+  await mockTiles(page);
+  await page.goto("/");
+  await page.locator("#route-file").setInputFiles({
+    name: "route.geojson",
+    mimeType: "application/geo+json",
+    buffer: Buffer.from(JSON.stringify({ type: "LineString", coordinates: [[13.405, 52.52], [13.415, 52.53]] }))
+  });
+  await expect(page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem")).toHaveCount(2);
+});
+
+test("map and meteogram controls enter and exit fullscreen", async ({ page }) => {
+  await mockTiles(page);
+  await page.route("**/api/v1/route-forecasts", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(forecast) }));
+  await page.route("**/meteogram.svg", (route) =>
+    route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
+
+  await page.goto("/");
+  expect(await page.locator("body").evaluate((body) => getComputedStyle(body).fontFamily))
+    .toBe("Arial, Helvetica, sans-serif");
+  const mapFullscreenButton = page.getByRole("button", { name: "Toggle map fullscreen" });
+  await mapFullscreenButton.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("map-card");
+  const viewport = page.viewportSize();
+  const mapBounds = await page.locator("#map-card").boundingBox();
+  expect(mapBounds.width).toBeGreaterThanOrEqual(viewport.width);
+  expect(mapBounds.height).toBeGreaterThanOrEqual(viewport.height);
+  await mapFullscreenButton.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("");
+
+  await addTwoRoutePoints(page);
+  await page.getByRole("button", { name: /Get route forecast/ }).click();
+  await expect(page.locator(".meteogram")).toBeVisible();
+  const chartFullscreenButton = page.getByRole("button", { name: "Toggle meteogram fullscreen" });
+  await chartFullscreenButton.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("meteogram-viewer");
+  const chartBounds = await page.locator("#meteogram-viewer").boundingBox();
+  expect(chartBounds.width).toBeGreaterThanOrEqual(viewport.width);
+  expect(chartBounds.height).toBeGreaterThanOrEqual(viewport.height);
+  await chartFullscreenButton.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("");
+});
+
+test("layout fits phone, tablet, and desktop widths without horizontal overflow", async ({ page }) => {
+  await mockTiles(page);
+  await page.goto("/");
+  for (const width of [375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const dimensions = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      content: document.documentElement.scrollWidth
+    }));
+    expect(dimensions.content, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport);
+  }
 });
 
 test("keyboard users can add a route point at the map center", async ({ page }) => {
@@ -73,6 +156,30 @@ test("keyboard users can add a route point at the map center", async ({ page }) 
   await map.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem")).toHaveCount(1);
+});
+
+test("starts the route at the browser's current position when available", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 47.3769, longitude: 8.5417 });
+  await mockTiles(page);
+  await page.goto("/");
+
+  const routePoints = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
+  await expect(routePoints).toHaveCount(1);
+  await expect(routePoints.first()).toContainText("47.37690, 8.54170");
+  await expect(page.locator(".route-marker")).toContainText("1");
+});
+
+test("keeps the default map usable when current location is denied", async ({ page, context }) => {
+  await context.grantPermissions([]);
+  await mockTiles(page);
+  await page.goto("/");
+
+  const routePoints = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
+  await expect(routePoints).toHaveCount(0);
+  const map = await page.locator("#route-map").boundingBox();
+  await page.mouse.click(map.x + 100, map.y + 100);
+  await expect(routePoints).toHaveCount(1);
 });
 
 test("undo removes the most recently added route point", async ({ page }) => {

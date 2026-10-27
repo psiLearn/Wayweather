@@ -48,6 +48,7 @@ let private request = {
     DepartureUtc = DateTimeOffset(2026, 10, 20, 21, 30, 0, TimeSpan.Zero)
     AverageSpeed = 5.0<km/h>
     IncludeVerticalProfile = false
+    SampleCount = None
 }
 let private enrichment (samples: TimedSample list) : Elevation.EnrichedSample list =
     let provenance: Elevation.Provenance = {

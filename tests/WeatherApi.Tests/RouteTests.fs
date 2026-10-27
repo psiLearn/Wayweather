@@ -9,7 +9,7 @@ let private point lat lon : Position = { Latitude = lat; Longitude = lon }
 let private settings = Route.samplingOptions (WeatherApiOptions())
 let private departure = DateTimeOffset(2026, 10, 21, 8, 0, 0, TimeSpan.FromHours 2.0)
 let private request positions : RouteRequest = {
-    Positions = positions; DepartureUtc = departure; AverageSpeed = 5.0<km/h>; IncludeVerticalProfile = false
+    Positions = positions; DepartureUtc = departure; AverageSpeed = 5.0<km/h>; IncludeVerticalProfile = false; SampleCount = None
 }
 let private unwrap = function Ok value -> value | Error error -> failwithf "Unexpected error: %A" error
 let private assertError field = function
@@ -95,6 +95,20 @@ let ``sample count cap includes both endpoints`` () =
     Route.create { settings with MaxSamples = 3 } input |> assertError "path.coordinates"
     let route = Route.create { settings with MaxSamples = 4 } input |> unwrap
     Assert.Equal(4, route.Samples.Length)
+
+[<Fact>]
+let ``requested sample count is exact when within configured cap`` () =
+    let input = request [point 0.0 0.0; point 0.0 1.0]
+    let route = Route.create settings { input with SampleCount = Some 25 } |> unwrap
+    Assert.Equal(25, route.Samples.Length)
+    Assert.Equal(0.0<km>, route.Samples.Head.Distance)
+    Assert.Equal(route.TotalDistance, route.Samples |> List.last |> _.Distance)
+
+[<Fact>]
+let ``requested sample count outside configured limits is rejected`` () =
+    let input = request [point 0.0 0.0; point 0.0 0.01]
+    Route.create settings { input with SampleCount = Some 1 } |> assertError "sampleCount"
+    Route.create { settings with MaxSamples = 10 } { input with SampleCount = Some 25 } |> assertError "sampleCount"
 
 [<Fact>]
 let ``timestamp overflow is returned as a typed error`` () =

@@ -8,4 +8,6 @@ The horizontal labels show estimated arrival time in UTC and cumulative route di
 
 The header includes the provider, model, departure time, and average speed. The footer includes the elevation source, terrain height reference, optional atmospheric height-reference approximation, and attribution. Dynamic text is added as XML text nodes so special characters are escaped. The SVG identifies itself as an accessible image with a title and description.
 
+The SVG sets an Arial/Helvetica system font stack matching the browser client, so chart labels remain consistent when viewed as an image or saved independently. In the web app, the chart can be expanded to fullscreen and exited from its in-view control or with Escape.
+
 Renderer tests check XML validity, plotted surface and vertical profile values, terrain masking, constant ranges, missing-value gaps, escaped metadata, precipitation interval deduplication, and readable endpoint and legend placement. The HTTP integration test checks the response content type and parses the returned chart. Representative surface and vertical route charts were rendered in headless Microsoft Edge to verify the panel layouts, legends, terrain mask, and endpoint labels.

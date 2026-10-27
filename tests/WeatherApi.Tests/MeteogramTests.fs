@@ -59,6 +59,7 @@ let ``renderer produces escaped SVG with source metadata and plotted profile val
     let serialized = document.ToString(SaveOptions.DisableFormatting)
 
     Assert.Equal("svg", document.Root.Name.LocalName)
+    Assert.Equal("Arial, Helvetica, sans-serif", document.Root.Attribute(XName.Get("font-family")).Value)
     Assert.Contains("provider &lt;unsafe&gt;", serialized)
     Assert.Contains("Open &amp; Meteo &lt;data&gt;", serialized)
     Assert.Equal(3, descendants "circle" document |> Array.filter (fun point -> point.Attribute(XName.Get "data-series").Value = "Temperature") |> Array.length)

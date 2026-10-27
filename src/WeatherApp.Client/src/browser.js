@@ -33,3 +33,40 @@ export function apiBaseUrl() {
   if (typeof configured === "string" && configured.trim()) return configured.trim();
   return window.location.port === "5173" ? "http://localhost:5080" : "";
 }
+
+export function currentPosition() {
+  if (!navigator.geolocation) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve([coords.latitude, coords.longitude]),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+    );
+  });
+}
+
+export async function toggleFullscreen(elementId) {
+  const element = document.getElementById(elementId);
+  if (!element) return;
+
+  const notifyLayoutChange = () => window.dispatchEvent(new Event("wayweatherfullscreenchange"));
+
+  const isFullscreen = document.fullscreenElement === element;
+  const isFallbackFullscreen = element.classList.contains("fullscreen-fallback");
+  if (isFullscreen) {
+    await document.exitFullscreen();
+  } else if (isFallbackFullscreen) {
+    element.classList.remove("fullscreen-fallback");
+    notifyLayoutChange();
+  } else if (element.requestFullscreen) {
+    try {
+      await element.requestFullscreen();
+    } catch {
+      element.classList.add("fullscreen-fallback");
+      notifyLayoutChange();
+    }
+  } else {
+    element.classList.add("fullscreen-fallback");
+    notifyLayoutChange();
+  }
+}

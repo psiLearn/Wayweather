@@ -13,13 +13,15 @@ The opt-in [live-provider smoke script](../scripts/live-provider-smoke.ps1) uses
   "path": { "type": "LineString", "coordinates": [[11.0, 47.0], [12.0, 48.0]] },
   "departureTime": "2026-10-21T08:00:00+02:00",
   "averageSpeedKmh": 5.0,
-  "includeVerticalProfile": true
+  "includeVerticalProfile": true,
+  "sampleCount": 25
 }
 ```
 
 The date is illustrative. The weather adapter validates coverage against the returned forecast series.
 
 - `path`, `departureTime`, and `averageSpeedKmh` are required. An omitted `includeVerticalProfile` defaults to false.
+- `sampleCount` is optional; when supplied it requests that exact number of evenly spaced weather samples, including both route endpoints, and must be between 2 and configured `MaxSamples`. Omitting it retains the normal distance/time-based sampling policy.
 - When `includeVerticalProfile` is true, the API requests pressure-level weather and returns an altitude-resolved profile where available. If this optional provider data is unavailable, the surface forecast is retained, `verticalProfile` is null, and `verticalProfileUnavailable` is included in `qualityFlags`.
 - Coordinates contain exactly two JSON numbers in **longitude, latitude** order. Altitude coordinates are deliberately unsupported in this ground-route contract; elevation will come from the provider.
 - Longitude is within [-180, 180], latitude within [-90, 90]. All coordinates and speeds must be finite; speed must be positive.

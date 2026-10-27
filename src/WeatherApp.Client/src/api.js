@@ -1,4 +1,4 @@
-export async function createForecast(apiBaseUrl, coordinates, departureTime, averageSpeedKmh, includeVerticalProfile) {
+export async function createForecast(apiBaseUrl, coordinates, departureTime, averageSpeedKmh, includeVerticalProfile, sampleCount) {
   const apiRoot = apiBaseUrl.replace(/\/$/, "");
   const response = await fetch(apiRoot + "/api/v1/route-forecasts", {
     method: "POST",
@@ -10,7 +10,8 @@ export async function createForecast(apiBaseUrl, coordinates, departureTime, ave
       },
       departureTime,
       averageSpeedKmh,
-      includeVerticalProfile
+      includeVerticalProfile,
+      sampleCount
     })
   });
 

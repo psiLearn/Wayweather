@@ -25,12 +25,18 @@ Run `npm test` for client adapter tests, `npm run test:e2e` for deterministic Ch
 
 ## Route and theme behavior
 
-Click the map to add ordered route points, or focus the map and press Enter to add a point at its center. Undo removes the most recent point; Clear removes the complete route. The polyline uses the supplied geometry and is not snapped to a road or trail. Select a departure time, choose browser-local time or UTC, enter an average speed from 0.1 to 100 km/h, and optionally request the atmospheric profile. Route and forecast inputs are locked while a request is in progress.
+Click the map to add ordered route points, or focus the map and press Enter to add a point at its center. Undo removes the most recent point; Clear removes the complete route. The map shows the estimated route length. Save downloads a GeoJSON Feature; Import accepts GPX tracks/routes and GeoJSON LineStrings/Features (2–10,000 points). Forecast requests ask the API for exactly 25 evenly spaced samples including both endpoints, so the meteogram's time/distance axis stays consistent regardless of route length. The polyline uses the supplied geometry and is not snapped to a road or trail. Select a departure time, choose browser-local time or UTC, enter an average speed from 0.1 to 100 km/h, and optionally request the atmospheric profile. Route and forecast inputs are locked while a request is in progress.
+
+The layout adapts to phone, tablet, and desktop widths. On narrow phones, route actions wrap below the map heading and settings become a single column.
 
 Local departures use the browser's IANA timezone and the UTC offset for the selected date, including daylight-saving changes. The request sends the normalized departure timestamp with a Z UTC suffix and GeoJSON coordinates in [longitude, latitude] order.
 
 The color scheme initially follows the operating-system preference. The theme button switches between light and dark and persists the explicit choice in browser local storage. Standard OpenStreetMap tiles are filtered in dark mode; the map attribution control remains visible.
 
+Use the **Map** and **Meteogram** controls to enter or exit fullscreen. The controls remain available while fullscreen; Escape also exits native browser fullscreen. Browsers without the Fullscreen API use a fixed full-window layout. The app and generated SVG use the same Arial/Helvetica system font stack so chart labels match the surrounding interface.
+
 ## External map service
 
 Map tiles are requested from the OpenStreetMap tile service and attributed in the Leaflet map. Keep the visible attribution and follow the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/). Weather and elevation provider attribution is displayed with the forecast result.
+
+If browser location permission is available, the app starts the route at your current position and centers the map there. Location is optional; when unavailable or denied, use the default map and add the first point manually.

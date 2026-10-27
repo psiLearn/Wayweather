@@ -14,6 +14,7 @@ module Domain =
         DepartureUtc: DateTimeOffset
         AverageSpeed: float<km/h>
         IncludeVerticalProfile: bool
+        SampleCount: int option
     }
     type QualityFlag = MissingElevation | MissingWeather | BelowTerrain | OutsideVerticalCoverage | ApproximateHeightReference | VerticalProfileUnavailable
     type TimedSample = {

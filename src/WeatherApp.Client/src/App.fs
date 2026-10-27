@@ -4,6 +4,7 @@ open System
 open Elmish
 open Elmish.React
 open Fable.Core
+open Browser.Types
 open Feliz
 open WeatherApp.Client
 
@@ -46,6 +47,10 @@ type Msg =
     | ForecastImageFailed
     | ForecastFailed of exn
     | ThemeToggled
+    | RouteImported of Position list
+    | RouteImportFailed of string
+    | ImportRouteFile of HTMLInputElement
+    | SaveRoute
 
 module BrowserInterop =
     [<Import("mountMap", "./map.js")>]
@@ -53,6 +58,9 @@ module BrowserInterop =
 
     [<Import("updateRoute", "./map.js")>]
     let updateRoute (coordinates: float array array) : unit = jsNative
+
+    [<Import("centerMap", "./map.js")>]
+    let centerMap (latitude: float) (longitude: float) : unit = jsNative
 
     [<Import("suggestedLocalDateTime", "./browser.js")>]
     let suggestedLocalDateTime () : string = jsNative
@@ -72,6 +80,9 @@ module BrowserInterop =
     [<Import("apiBaseUrl", "./browser.js")>]
     let apiBaseUrl () : string = jsNative
 
+    [<Import("toggleFullscreen", "./browser.js")>]
+    let toggleFullscreen (elementId: string) : JS.Promise<unit> = jsNative
+
     [<Import("createForecast", "./api.js")>]
     let createForecast
         (baseUrl: string)
@@ -79,7 +90,14 @@ module BrowserInterop =
         (departureTime: string)
         (averageSpeedKmh: float)
         (includeVerticalProfile: bool)
+        (sampleCount: int)
         : JS.Promise<ForecastResult> = jsNative
+
+    [<Import("importRouteFile", "./map.js")>]
+    let importRouteFile (input: HTMLInputElement) : JS.Promise<float array array> = jsNative
+
+    [<Import("saveGeoJsonRoute", "./map.js")>]
+    let saveGeoJsonRoute (coordinates: float array array) : unit = jsNative
 
 let private initialModel () =
     let departure = BrowserInterop.suggestedLocalDateTime ()
@@ -108,6 +126,19 @@ let update message model =
             | _ -> "dark"
         BrowserInterop.setTheme theme
         { model with Theme = theme }, Cmd.none
+    | RouteImported positions -> { model with Positions = positions; State = Editing }, Cmd.none
+    | RouteImportFailed message -> { model with State = Failed message }, Cmd.none
+    | ImportRouteFile input ->
+        let command =
+            Cmd.OfPromise.either
+                (fun file -> BrowserInterop.importRouteFile file)
+                input
+                (fun coordinates -> coordinates |> Array.map (fun point -> { Longitude = point[0]; Latitude = point[1] }) |> Array.toList |> RouteImported)
+                (fun error -> RouteImportFailed error.Message)
+        model, command
+    | SaveRoute ->
+        BrowserInterop.saveGeoJsonRoute (Planner.geoJsonCoordinates model.Positions)
+        model, Cmd.none
     | _ when model.State = Submitting -> model, Cmd.none
     | AddPoint point -> { model with Positions = model.Positions @ [point]; State = Editing }, Cmd.none
     | UndoPoint ->
@@ -139,7 +170,8 @@ let update message model =
                             (Planner.geoJsonCoordinates model.Positions)
                             departure
                             speed
-                            model.IncludeVerticalProfile)
+                            model.IncludeVerticalProfile
+                            25)
                     ()
                     ForecastReceived
                     ForecastFailed
@@ -153,6 +185,8 @@ let update message model =
 
 let private text (className: string) (value: string) = Html.p [ prop.className className; prop.text value ]
 let private div (className: string) (children: ReactElement list) = Html.div [ prop.className className; prop.children children ]
+let private identifiedDiv (id: string) (className: string) (children: ReactElement list) =
+    Html.div [ prop.id id; prop.className className; prop.children children ]
 let private span (className: string) (value: string) = Html.span [ prop.className className; prop.text value ]
 
 let private formatOffset minutes =
@@ -203,11 +237,20 @@ let private forecastPanel state dispatch =
                     div "" [ span "" "ESTIMATED TIME"; Html.strong [ prop.text (formatDuration forecast.DurationSeconds) ] ]
                     div "" [ span "" "MODEL"; Html.strong [ prop.text forecast.Model ] ]
                 ]
-                Html.img [
-                    prop.src forecast.MeteogramUrl
-                    prop.alt "Meteogram showing temperature, precipitation, wind and terrain along the route"
-                    prop.className "meteogram"
-                    prop.custom("onError", (fun _ -> dispatch ForecastImageFailed))
+                identifiedDiv "meteogram-viewer" "meteogram-viewer" [
+                    Html.button [
+                        prop.type' "button"
+                        prop.className "text-button fullscreen-button chart-fullscreen-button"
+                        prop.ariaLabel "Toggle meteogram fullscreen"
+                        prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "meteogram-viewer" |> ignore)
+                        prop.text "⛶ Meteogram"
+                    ]
+                    Html.img [
+                        prop.src forecast.MeteogramUrl
+                        prop.alt "Meteogram showing temperature, precipitation, wind and terrain along the route"
+                        prop.className "meteogram"
+                        prop.custom("onError", (fun _ -> dispatch ForecastImageFailed))
+                    ]
                 ]
                 text "attribution" $"Weather: {forecast.Provider} · {forecast.Attribution}"
             ]
@@ -268,18 +311,35 @@ let private view (model: Model) dispatch =
                                 ]
                                 text "intro-copy" "Draw your route, set when you leave and how fast you travel. Get a weather timeline for the journey."
                             ]
-                            div "map-card" [
+                            identifiedDiv "map-card" "map-card" [
                                 div "map-toolbar" [
                                     div "map-title" [
                                         span "map-pin" "⌖"
                                         div "" [ Html.strong [ prop.text "Draw your route" ]; span "" "Click the map to add points" ]
                                     ]
                                     div "map-actions" [
+                                        Html.label [ prop.className "text-button file-button"; prop.htmlFor "route-file"; prop.text "Import" ]
+                                        Html.input [
+                                            prop.id "route-file"
+                                            prop.type' "file"
+                                            prop.accept ".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json"
+                                            prop.className "visually-hidden"
+                                            prop.disabled isSubmitting
+                                            prop.custom("onChange", (fun (event: Browser.Types.Event) -> dispatch (ImportRouteFile (event.target :?> HTMLInputElement))))
+                                        ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch SaveRoute); prop.text "Save" ]
                                         Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.text "Undo" ]
                                         Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button fullscreen-button"; prop.ariaLabel "Toggle map fullscreen"; prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "map-card" |> ignore); prop.text "⛶ Map" ]
                                     ]
                                 ]
                                 RouteMap model.Positions isSubmitting dispatch
+                                if model.Positions.Length >= 2 then
+                                    div "route-length" [
+                                        span "route-length-label" "ROUTE LENGTH"
+                                        Html.strong [ prop.text (sprintf "%.2f km" (Planner.routeLengthKm model.Positions)) ]
+                                        span "route-point-count" (sprintf "%d points · 25 forecast samples" model.Positions.Length)
+                                    ]
                                 text "map-hint" (if isSubmitting then "Forecast request in progress." elif model.Positions.IsEmpty then "Click the map to add your first point, or focus it and press Enter to add its center. Add at least two points to create a route." else $"{model.Positions.Length} route point(s), in travel order. Focus the map and press Enter to add its center.")
                                 Html.ol [
                                     prop.className "visually-hidden"

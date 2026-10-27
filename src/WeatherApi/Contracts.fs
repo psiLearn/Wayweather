@@ -19,6 +19,7 @@ module Contracts =
         DepartureTime: string
         AverageSpeedKmh: Nullable<float>
         IncludeVerticalProfile: bool
+        SampleCount: Nullable<int>
     }
     [<CLIMutable>]
     type SurfaceWeatherDto = {
@@ -146,7 +147,8 @@ module Contracts =
             let departure = validateDeparture dto.DepartureTime
             match positions, speed, departure with
             | Ok route, Ok averageSpeed, Ok utc ->
-                Ok { Positions = route; DepartureUtc = utc; AverageSpeed = averageSpeed; IncludeVerticalProfile = dto.IncludeVerticalProfile }
+                let sampleCount = if dto.SampleCount.HasValue then Some dto.SampleCount.Value else None
+                Ok { Positions = route; DepartureUtc = utc; AverageSpeed = averageSpeed; IncludeVerticalProfile = dto.IncludeVerticalProfile; SampleCount = sampleCount }
             | _ -> Error(Validation(errors positions @ errors speed @ errors departure))
 
     let parseRequest maxVertices (json: string) =

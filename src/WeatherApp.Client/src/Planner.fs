@@ -112,3 +112,18 @@ module Planner =
         positions
         |> List.map (fun point -> [| point.Longitude; point.Latitude |])
         |> List.toArray
+
+    let routeLengthKm (positions: Position list) =
+        let radians degrees = degrees * Math.PI / 180.0
+        let distance a b =
+            let latitudeDelta = radians (b.Latitude - a.Latitude)
+            let rawLongitudeDelta = b.Longitude - a.Longitude
+            let longitudeDelta =
+                if rawLongitudeDelta > 180.0 then radians (rawLongitudeDelta - 360.0)
+                elif rawLongitudeDelta < -180.0 then radians (rawLongitudeDelta + 360.0)
+                else radians rawLongitudeDelta
+            let haversine =
+                sin (latitudeDelta / 2.0) ** 2.0
+                + cos (radians a.Latitude) * cos (radians b.Latitude) * sin (longitudeDelta / 2.0) ** 2.0
+            6371.0088 * 2.0 * atan2 (sqrt haversine) (sqrt (1.0 - haversine))
+        positions |> List.pairwise |> List.sumBy (fun (a, b) -> distance a b)

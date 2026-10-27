@@ -110,12 +110,17 @@ module Route =
                 TotalDistance = Array.last cumulative * 1.0<km>
             }
 
-    let private samplingIntervalCount (options: SamplingOptions) speed total =
-        let spacing = min options.MaxDistance (speed * options.MaxInterval)
-        let count = ceil (float (total / spacing)) |> max 1.0
-        if not (Double.IsFinite count) || count > float (options.MaxSamples - 1) then
-            error "path.coordinates" "Route sampling exceeds the configured sample limit."
-        else Ok(int count)
+    let private samplingIntervalCount (options: SamplingOptions) speed total requestedCount =
+        match requestedCount with
+        | Some count when count < 2 || count > options.MaxSamples ->
+            error "sampleCount" $"Sample count must be between 2 and {options.MaxSamples}."
+        | Some count -> Ok(count - 1)
+        | None ->
+            let spacing = min options.MaxDistance (speed * options.MaxInterval)
+            let count = ceil (float (total / spacing)) |> max 1.0
+            if not (Double.IsFinite count) || count > float (options.MaxSamples - 1) then
+                error "path.coordinates" "Route sampling exceeds the configured sample limit."
+            else Ok(int count)
 
     let private generateSamples (request: RouteRequest) (route: PreparedRoute) count =
         let firstPosition, lastPosition = List.head request.Positions, List.last request.Positions
@@ -148,7 +153,7 @@ module Route =
     let private sample (options: SamplingOptions) (request: RouteRequest) positions =
         prepareSegments positions
         |> Result.bind (fun route ->
-            samplingIntervalCount options request.AverageSpeed route.TotalDistance
+            samplingIntervalCount options request.AverageSpeed route.TotalDistance request.SampleCount
             |> Result.bind (fun count ->
                 arrival request.DepartureUtc request.AverageSpeed route.TotalDistance
                 |> Result.bind (fun endTime ->

@@ -274,6 +274,13 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 **Done when:** a new user can draw an ordered route, enter departure time and constant speed, request a forecast, and view its meteogram in a responsive, accessible web app with working light and dark themes. Automated tests cover the client contract and the end-to-end browser flow without live weather-provider calls.
 
+Recent client refinements:
+
+- [x] Request exactly 25 evenly spaced route weather samples, including endpoints, so the meteogram time/distance axis uses a constant point count.
+- [x] Display route length, save routes as GeoJSON, and import GPX tracks/routes or GeoJSON LineStrings/Features.
+- [x] Adapt map controls, settings, route length, and layout for phone, tablet, and desktop widths.
+- [x] Add enter/exit fullscreen controls for the map and meteogram, retain visible controls in fullscreen, and use the same system font stack for the app and generated SVG chart.
+
 ## References
 
 - Giraffe: https://giraffe.wiki/docs

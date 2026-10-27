@@ -430,6 +430,7 @@ module Meteogram =
             [ attribute "xmlns" "http://www.w3.org/2000/svg"
               attr "viewBox" $"0 0 1100 {formatted height}"
               attr "width" "1100"; attr "height" (formatted height)
+              attr "font-family" "Arial, Helvetica, sans-serif"
               attr "role" "img"; attr "aria-labelledby" "meteogram-title" ]
             |> List.map box
             |> List.toArray
