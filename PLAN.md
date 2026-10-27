@@ -260,6 +260,20 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 - [ ] Add breaks, variable speed, or slope-aware travel times as explicit alternatives to the constant-speed model.
 - [ ] Add persistent/shared storage or background jobs if measured route sizes and response times require them.
 
+### Step 13 — Build a Fable route-planning web app
+
+- [x] Add a separate Fable client project under `src/WeatherApp.Client/` using F# and Elmish; keep map and browser APIs behind small client-side adapters and keep API domain logic on the server.
+- [x] Add an interactive Leaflet map with an OpenStreetMap tile layer and visible attribution. Let users click to add ordered route positions, show the route as a polyline, and provide undo-last-point and clear-route actions. Explain that the drawn line is the supplied path and is not automatically snapped to roads or trails.
+- [x] Add form inputs for departure date/time, an explicit timezone or UTC offset, average speed in km/h, and whether to request the optional vertical profile. Validate required values and at least two distinct route positions before enabling submission.
+- [x] Convert map positions to a GeoJSON `LineString` in `[longitude, latitude]` order and submit the existing `POST /api/v1/route-forecasts` contract. Make the API base URL configurable; support same-origin production hosting and configure development CORS for the client origin.
+- [x] Represent the forecast workflow explicitly in Elmish state: editing, submitting, ready, and failed. Prevent duplicate submissions, show API validation/provider errors accessibly, and handle expired or unavailable forecast results with a retry path.
+- [x] On success, display route summary and forecast metadata, show the returned SVG meteogram from `meteogramUrl`, and provide a link to retrieve the JSON result. Preserve the drawn route and form values while displaying the result.
+- [x] Add a light/dark color scheme using shared CSS custom properties. Follow the operating-system preference by default, provide an accessible manual toggle, persist the user's choice, and verify map tiles/controls, form states, errors, and chart surroundings in both themes.
+- [x] Add client tests for input validation, timezone-to-ISO conversion, GeoJSON coordinate order, Elmish state transitions, API success/error handling, and theme preference. Add browser-level checks for drawing/submitting a route and showing its meteogram, using deterministic API responses.
+- [x] Update the README with client prerequisites, startup instructions for both API and UI, map/provider attribution, configuration, browser workflow, and theme behavior; document development CORS and production same-origin setup.
+
+**Done when:** a new user can draw an ordered route, enter departure time and constant speed, request a forecast, and view its meteogram in a responsive, accessible web app with working light and dark themes. Automated tests cover the client contract and the end-to-end browser flow without live weather-provider calls.
+
 ## References
 
 - Giraffe: https://giraffe.wiki/docs

@@ -16,6 +16,8 @@
     <Compile Include="ForecastStoreTests.fs" />
     <Compile Include="ResilienceTests.fs" />
     <Compile Include="MeteogramTests.fs" />
+    <Compile Include="..\..\src\WeatherApp.Client\src\Planner.fs" Link="Client\Planner.fs" />
+    <Compile Include="ClientPlannerTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 

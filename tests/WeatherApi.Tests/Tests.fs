@@ -82,6 +82,25 @@ let private startForecastHost (clock: MutableClock) (elevationProvider: Elevatio
     return app, client
 }
 
+[<Fact>]
+let development_cors_accepts_the_configured_client_origin () = task {
+    let app =
+        createApp [|
+            "--environment"; "Development"
+            "--urls"; "http://127.0.0.1:0"
+            "--WeatherApi:AllowedOrigins:0=http://localhost:5173"
+        |]
+    use lifetime = app :> System.IAsyncDisposable
+    do! app.StartAsync()
+    use client = new HttpClient()
+    use request = new HttpRequestMessage(HttpMethod.Options, (app.Urls |> Seq.exactlyOne) + "/api/v1/route-forecasts")
+    request.Headers.Add("Origin", "http://localhost:5173")
+    request.Headers.Add("Access-Control-Request-Method", "POST")
+    use! response = client.SendAsync request
+    Assert.Equal(HttpStatusCode.NoContent, response.StatusCode)
+    Assert.Equal("http://localhost:5173", response.Headers.GetValues("Access-Control-Allow-Origin") |> Seq.exactlyOne)
+}
+
 let private property (name: string) (element: JsonElement) =
     let mutable value = Unchecked.defaultof<JsonElement>
     if element.ValueKind = JsonValueKind.Object && element.TryGetProperty(name, &value) then Some value else None

@@ -1,0 +1,36 @@
+# Wayweather client
+
+This Fable/Elmish browser app draws a supplied route on a Leaflet map, submits it to the Giraffe API, and displays the returned SVG meteogram.
+
+## Run locally
+
+Install the .NET SDK configured by the repository's `global.json`, Node.js with npm, and Google Chrome (for the browser tests).
+
+Start the API in one terminal from the repository root with dotnet run --project src/WeatherApi --urls http://localhost:5080.
+
+Start the client in another terminal:
+
+1. Change directory to src/WeatherApp.Client.
+2. Run `npm install`.
+3. Run npm start.
+4. Open <http://localhost:5173>.
+
+The API development CORS policy allows the Vite client origins on port 5173. The API base URL defaults to http://localhost:5080 during Vite development.
+
+## Configure and build
+
+Set window.WEATHER_API_BASE in public/config.js to an absolute API origin when the UI and API use separate origins. Add that exact origin to the API's WeatherApi:AllowedOrigins configuration. For same-origin hosting, keep the value empty and configure the web server or reverse proxy to serve the Vite dist files and forward /api paths to Giraffe.
+
+Run `npm test` for client adapter tests, `npm run test:e2e` for deterministic Chrome browser tests, and `npm run build` to compile the F# client with Fable and bundle it into `dist/`.
+
+## Route and theme behavior
+
+Click the map to add ordered route points, or focus the map and press Enter to add a point at its center. Undo removes the most recent point; Clear removes the complete route. The polyline uses the supplied geometry and is not snapped to a road or trail. Select a departure time, choose browser-local time or UTC, enter an average speed from 0.1 to 100 km/h, and optionally request the atmospheric profile. Route and forecast inputs are locked while a request is in progress.
+
+Local departures use the browser's IANA timezone and the UTC offset for the selected date, including daylight-saving changes. The request sends the normalized departure timestamp with a Z UTC suffix and GeoJSON coordinates in [longitude, latitude] order.
+
+The color scheme initially follows the operating-system preference. The theme button switches between light and dark and persists the explicit choice in browser local storage. Standard OpenStreetMap tiles are filtered in dark mode; the map attribution control remains visible.
+
+## External map service
+
+Map tiles are requested from the OpenStreetMap tile service and attributed in the Leaflet map. Keep the visible attribution and follow the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/). Weather and elevation provider attribution is displayed with the forecast result.

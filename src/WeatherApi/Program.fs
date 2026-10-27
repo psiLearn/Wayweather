@@ -14,6 +14,14 @@ open System.Diagnostics
 let createAppWithServices (args: string array) (configureServices: IServiceCollection -> unit) =
     let builder = WebApplication.CreateBuilder(args)
     builder.Services.AddGiraffe() |> ignore
+    builder.Services.AddCors(fun options ->
+        options.AddPolicy("BrowserClient", fun policy ->
+            let origins =
+                builder.Configuration.GetSection("WeatherApi:AllowedOrigins").GetChildren()
+                |> Seq.map _.Value
+                |> Seq.toArray
+            if origins.Length > 0 then policy.WithOrigins(origins) |> ignore
+            policy.AllowAnyHeader().AllowAnyMethod() |> ignore)) |> ignore
     builder.Services.AddSingleton<IValidateOptions<WeatherApiOptions>, WeatherApiOptionsValidator>() |> ignore
     builder.Services.AddOptions<WeatherApiOptions>()
         .Bind(builder.Configuration.GetSection("WeatherApi"))
@@ -53,6 +61,7 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
         ForecastStore.create (provider.GetRequiredService<ForecastService.IClock>()) options) |> ignore
     configureServices builder.Services
     let app = builder.Build()
+    app.UseCors("BrowserClient") |> ignore
     app.Use(Func<HttpContext, RequestDelegate, Task>(fun context next -> task {
         let limit = context.RequestServices.GetRequiredService<IOptions<WeatherApiOptions>>().Value.MaxRequestBodyBytes
         let bodySizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>()

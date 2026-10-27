@@ -2,6 +2,10 @@
 **/[Bb]in/
 **/[Oo]bj/
 artifacts/
+src/WeatherApp.Client/node_modules/
+src/WeatherApp.Client/dist/
+src/WeatherApp.Client/src/*.fs.js
+src/WeatherApp.Client/src/*.fs.js.map
 
 # IDE caches and user-specific settings
 .vs/
@@ -35,3 +39,9 @@ appsettings.*.Local.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Browser verification artifacts
+.playwright-mcp/
+output/playwright/
+
+.fake

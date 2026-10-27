@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/WeatherApi/WeatherApi.fsproj" />
+    <Project Path="src/WeatherApp.Client/src/App.fsproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WeatherApi.Tests/WeatherApi.Tests.fsproj" />

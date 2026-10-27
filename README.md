@@ -1,5 +1,9 @@
 # WeatherApp
 
+## Web client
+
+The Fable/Elmish route-planning app lives in [src/WeatherApp.Client](src/WeatherApp.Client/README.md). Start the API as above, then run npm install and npm start from that directory and open http://localhost:5173. It uses Leaflet/OpenStreetMap for route drawing, lets you enter departure time and average speed, and displays the API meteogram. Browser-local time uses the offset for the selected date, including daylight-saving changes. The light/dark theme follows system preference until manually changed and remembers the selection. Development CORS allows the local Vite origins; deployment configuration and map attribution details are in the client README.
+
 F# / Giraffe route weather API. The host, provider verification, request contracts, timed route calculation, terrain elevation, surface and pressure-level weather retrieval, interpolation, forecast orchestration, POST/GET endpoints, and SVG meteogram are implemented. Results are held in a bounded in-memory store. See [provider decisions](docs/providers.md), [HTTP/API contracts](docs/contracts.md), [meteogram](docs/meteogram.md), [vertical profiles](docs/vertical-profiles.md), [route calculation](docs/routes.md), [terrain enrichment](docs/elevation.md), [weather providers](docs/weather.md), and [forecast orchestration](docs/forecast-service.md).
 
 Requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`) and PowerShell for the optional live smoke script.

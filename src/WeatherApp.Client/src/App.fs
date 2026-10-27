@@ -1,0 +1,422 @@
+module App
+
+open System
+open Elmish
+open Elmish.React
+open Fable.Core
+open Feliz
+open WeatherApp.Client
+
+type ForecastResult = {
+    Id: string
+    TotalDistanceKm: float
+    DurationSeconds: float
+    Provider: string
+    Model: string
+    Attribution: string
+    ResultUrl: string
+    MeteogramUrl: string
+}
+
+type TimeMode = BrowserLocal | Utc
+type ForecastState = Editing | Submitting | Ready of ForecastResult | Failed of string
+
+type Model = {
+    Positions: Position list
+    DepartureLocal: string
+    TimeMode: TimeMode
+    LocalOffsetMinutes: int
+    TimeZoneName: string
+    Speed: string
+    IncludeVerticalProfile: bool
+    State: ForecastState
+    Theme: string
+}
+
+type Msg =
+    | AddPoint of Position
+    | UndoPoint
+    | ClearRoute
+    | DepartureChanged of string
+    | TimeModeChanged of TimeMode
+    | SpeedChanged of string
+    | VerticalProfileChanged of bool
+    | Submit
+    | ForecastReceived of ForecastResult
+    | ForecastImageFailed
+    | ForecastFailed of exn
+    | ThemeToggled
+
+module BrowserInterop =
+    [<Import("mountMap", "./map.js")>]
+    let mountMap (onPointAdded: float -> float -> unit) : unit = jsNative
+
+    [<Import("updateRoute", "./map.js")>]
+    let updateRoute (coordinates: float array array) : unit = jsNative
+
+    [<Import("suggestedLocalDateTime", "./browser.js")>]
+    let suggestedLocalDateTime () : string = jsNative
+
+    [<Import("localUtcOffsetMinutes", "./browser.js")>]
+    let localUtcOffsetMinutes (dateTime: string) : int = jsNative
+
+    [<Import("timeZoneName", "./browser.js")>]
+    let timeZoneName () : string = jsNative
+
+    [<Import("initializeTheme", "./browser.js")>]
+    let initializeTheme () : string = jsNative
+
+    [<Import("setTheme", "./browser.js")>]
+    let setTheme (theme: string) : unit = jsNative
+
+    [<Import("apiBaseUrl", "./browser.js")>]
+    let apiBaseUrl () : string = jsNative
+
+    [<Import("createForecast", "./api.js")>]
+    let createForecast
+        (baseUrl: string)
+        (coordinates: float array array)
+        (departureTime: string)
+        (averageSpeedKmh: float)
+        (includeVerticalProfile: bool)
+        : JS.Promise<ForecastResult> = jsNative
+
+let private initialModel () =
+    let departure = BrowserInterop.suggestedLocalDateTime ()
+    {
+        Positions = []
+        DepartureLocal = departure
+        TimeMode = BrowserLocal
+        LocalOffsetMinutes = BrowserInterop.localUtcOffsetMinutes departure
+        TimeZoneName = BrowserInterop.timeZoneName ()
+        Speed = "5"
+        IncludeVerticalProfile = false
+        State = Editing
+        Theme = BrowserInterop.initializeTheme ()
+    }, Cmd.none
+
+let update message model =
+    match message with
+    | ForecastReceived result -> { model with State = Ready result }, Cmd.none
+    | ForecastImageFailed ->
+        { model with State = Failed "The meteogram could not be loaded; the forecast may have expired. Submit again to create a fresh forecast." }, Cmd.none
+    | ForecastFailed error -> { model with State = Failed error.Message }, Cmd.none
+    | ThemeToggled ->
+        let theme =
+            match model.Theme with
+            | "dark" -> "light"
+            | _ -> "dark"
+        BrowserInterop.setTheme theme
+        { model with Theme = theme }, Cmd.none
+    | _ when model.State = Submitting -> model, Cmd.none
+    | AddPoint point -> { model with Positions = model.Positions @ [point]; State = Editing }, Cmd.none
+    | UndoPoint ->
+        let positions = Planner.removeLastPoint model.Positions
+        { model with Positions = positions; State = Editing }, Cmd.none
+    | ClearRoute -> { model with Positions = []; State = Editing }, Cmd.none
+    | DepartureChanged value ->
+        let offset =
+            match model.TimeMode with
+            | BrowserLocal -> BrowserInterop.localUtcOffsetMinutes value
+            | Utc -> 0
+        { model with DepartureLocal = value; LocalOffsetMinutes = offset; State = Editing }, Cmd.none
+    | TimeModeChanged mode ->
+        let offset =
+            match mode with
+            | BrowserLocal -> BrowserInterop.localUtcOffsetMinutes model.DepartureLocal
+            | Utc -> 0
+        { model with TimeMode = mode; LocalOffsetMinutes = offset; State = Editing }, Cmd.none
+    | SpeedChanged value -> { model with Speed = value; State = Editing }, Cmd.none
+    | VerticalProfileChanged value -> { model with IncludeVerticalProfile = value; State = Editing }, Cmd.none
+    | Submit ->
+        match Planner.validateRoute model.Positions, Planner.trySpeed model.Speed, Planner.toUtcIso model.DepartureLocal model.LocalOffsetMinutes with
+        | [], Ok speed, Ok departure ->
+            let command =
+                Cmd.OfPromise.either
+                    (fun () ->
+                        BrowserInterop.createForecast
+                            (BrowserInterop.apiBaseUrl ())
+                            (Planner.geoJsonCoordinates model.Positions)
+                            departure
+                            speed
+                            model.IncludeVerticalProfile)
+                    ()
+                    ForecastReceived
+                    ForecastFailed
+            { model with State = Submitting }, command
+        | routeErrors, speed, departure ->
+            let errors =
+                routeErrors
+                @ (match speed with Error error -> [error] | Ok _ -> [])
+                @ (match departure with Error error -> [error] | Ok _ -> [])
+            { model with State = Failed(String.concat " " errors) }, Cmd.none
+
+let private text (className: string) (value: string) = Html.p [ prop.className className; prop.text value ]
+let private div (className: string) (children: ReactElement list) = Html.div [ prop.className className; prop.children children ]
+let private span (className: string) (value: string) = Html.span [ prop.className className; prop.text value ]
+
+let private formatOffset minutes =
+    let sign = if minutes < 0 then "−" else "+"
+    let absolute = abs minutes
+    sprintf "%s%02d:%02d" sign (absolute / 60) (absolute % 60)
+
+let private formatDuration seconds =
+    let totalMinutes = max 0 (int (seconds / 60.0))
+    sprintf "%dh %02dm" (totalMinutes / 60) (totalMinutes % 60)
+
+let private validationErrors (model: Model) =
+    let speedErrors = match Planner.trySpeed model.Speed with Error error -> [error] | Ok _ -> []
+    let departureErrors = match Planner.toUtcIso model.DepartureLocal model.LocalOffsetMinutes with Error error -> [error] | Ok _ -> []
+    Planner.validateRoute model.Positions @ speedErrors @ departureErrors
+
+[<ReactComponent>]
+let private RouteMap (positions: Position list) (isSubmitting: bool) (dispatch: Msg -> unit) =
+    React.useEffectOnce(fun () ->
+        BrowserInterop.mountMap(fun latitude longitude -> dispatch (AddPoint { Latitude = latitude; Longitude = longitude })))
+    React.useEffect(
+        (fun () -> BrowserInterop.updateRoute (Planner.geoJsonCoordinates positions)),
+        [| box positions |]
+    )
+    Html.div [
+        prop.id "route-map"
+        prop.className (if isSubmitting then "route-map is-disabled" else "route-map")
+        prop.ariaLabel "Route map. Focus and press Enter to add a point at the map center."
+        prop.ariaDisabled isSubmitting
+    ]
+
+let private forecastPanel state dispatch =
+    match state with
+    | Editing -> Html.none
+    | Submitting -> Html.div [ prop.className "status-message"; prop.role "status"; prop.text "Requesting route forecast…" ]
+    | Failed message -> Html.div [ prop.className "error-message"; prop.role "alert"; prop.text message ]
+    | Ready forecast ->
+        Html.section [
+            prop.className "forecast-card"
+            prop.ariaLabel "Route forecast result"
+            prop.children [
+                div "forecast-heading" [
+                    div "" [ text "eyebrow" "FORECAST READY"; Html.h2 [ prop.text "Weather along your route" ] ]
+                    Html.a [ prop.href forecast.ResultUrl; prop.className "json-link"; prop.text "View JSON ↗" ]
+                ]
+                div "forecast-stats" [
+                    div "" [ span "" "DISTANCE"; Html.strong [ prop.text $"{forecast.TotalDistanceKm:F1} km" ] ]
+                    div "" [ span "" "ESTIMATED TIME"; Html.strong [ prop.text (formatDuration forecast.DurationSeconds) ] ]
+                    div "" [ span "" "MODEL"; Html.strong [ prop.text forecast.Model ] ]
+                ]
+                Html.img [
+                    prop.src forecast.MeteogramUrl
+                    prop.alt "Meteogram showing temperature, precipitation, wind and terrain along the route"
+                    prop.className "meteogram"
+                    prop.custom("onError", (fun _ -> dispatch ForecastImageFailed))
+                ]
+                text "attribution" $"Weather: {forecast.Provider} · {forecast.Attribution}"
+            ]
+        ]
+
+let private view (model: Model) dispatch =
+    let isSubmitting = model.State = Submitting
+    let themeToggleLabel, themeToggleText =
+        match model.Theme with
+        | "dark" -> "Switch to light theme", "☀ Light"
+        | _ -> "Switch to dark theme", "☾ Dark"
+    let timeModeValue =
+        match model.TimeMode with
+        | BrowserLocal -> "local"
+        | Utc -> "utc"
+    let submitLabel =
+        match model.State with
+        | Submitting -> "Preparing…"
+        | Failed _ -> "Retry forecast"
+        | _ -> "Get route forecast"
+    Html.div [
+        prop.className "app-shell"
+        prop.children [
+            Html.header [
+                prop.className "topbar"
+                prop.children [
+                    Html.a [
+                        prop.className "brand"
+                        prop.href "/"
+                        prop.children [ span "brand-mark" "↗"; Html.span [ prop.text "Wayweather" ] ]
+                    ]
+                    div "topbar-right" [
+                        span "topbar-caption" "PLAN YOUR JOURNEY"
+                        Html.button [
+                            prop.type' "button"
+                            prop.className "theme-toggle"
+                            prop.ariaLabel themeToggleLabel
+                            prop.onClick (fun _ -> dispatch ThemeToggled)
+                            prop.text themeToggleText
+                        ]
+                    ]
+                ]
+            ]
+            Html.main [
+                prop.className "main-layout"
+                prop.children [
+                    Html.section [
+                        prop.className "planner-column"
+                        prop.children [
+                            div "intro" [
+                                text "eyebrow" "ROUTE WEATHER PLANNER"
+                                Html.h1 [
+                                    prop.children [
+                                        Html.text "See the weather"
+                                        Html.br []
+                                        Html.span [ prop.className "heading-accent"; prop.text "along the way." ]
+                                    ]
+                                ]
+                                text "intro-copy" "Draw your route, set when you leave and how fast you travel. Get a weather timeline for the journey."
+                            ]
+                            div "map-card" [
+                                div "map-toolbar" [
+                                    div "map-title" [
+                                        span "map-pin" "⌖"
+                                        div "" [ Html.strong [ prop.text "Draw your route" ]; span "" "Click the map to add points" ]
+                                    ]
+                                    div "map-actions" [
+                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.text "Undo" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
+                                    ]
+                                ]
+                                RouteMap model.Positions isSubmitting dispatch
+                                text "map-hint" (if isSubmitting then "Forecast request in progress." elif model.Positions.IsEmpty then "Click the map to add your first point, or focus it and press Enter to add its center. Add at least two points to create a route." else $"{model.Positions.Length} route point(s), in travel order. Focus the map and press Enter to add its center.")
+                                Html.ol [
+                                    prop.className "visually-hidden"
+                                    prop.ariaLabel "Route points in travel order"
+                                    prop.ariaLive.polite
+                                    prop.children (model.Positions |> List.mapi (fun index point -> Html.li [ prop.key index; prop.text $"{point.Latitude:F5}, {point.Longitude:F5}" ]))
+                                ]
+                            ]
+                            Html.p [
+                                prop.className "route-note"
+                                prop.children [ Html.span [ prop.text "ⓘ" ]; Html.text " The drawn line is used as provided; it is not snapped to roads or trails." ]
+                            ]
+                            div "settings-card" [
+                                div "section-heading" [
+                                    span "section-index" "01"
+                                    div "" [ Html.h2 [ prop.text "Journey details" ]; span "section-caption" "Set your departure and pace" ]
+                                ]
+                                div "field-grid" [
+                                    Html.label [
+                                        prop.className "field"
+                                        prop.htmlFor "departure-time"
+                                        prop.children [
+                                            span "" "Departure date & time"
+                                            Html.input [
+                                                prop.id "departure-time"
+                                                prop.type' "datetime-local"
+                                                prop.value model.DepartureLocal
+                                                prop.required true
+                                                prop.disabled isSubmitting
+                                                prop.onChange (DepartureChanged >> dispatch)
+                                            ]
+                                        ]
+                                    ]
+                                    Html.label [
+                                        prop.className "field"
+                                        prop.htmlFor "time-zone"
+                                        prop.children [
+                                            span "" "Time zone"
+                                            Html.select [
+                                                prop.id "time-zone"
+                                                prop.value timeModeValue
+                                                prop.disabled isSubmitting
+                                                prop.onChange (fun (value: string) ->
+                                                    let mode =
+                                                        match value with
+                                                        | "utc" -> Utc
+                                                        | _ -> BrowserLocal
+                                                    dispatch (TimeModeChanged mode))
+                                                prop.children [
+                                                    Html.option [ prop.value "local"; prop.text $"{model.TimeZoneName} (UTC{formatOffset model.LocalOffsetMinutes})" ]
+                                                    Html.option [ prop.value "utc"; prop.text "UTC" ]
+                                                ]
+                                            ]
+                                        ]
+                                    ]
+                                    Html.label [
+                                        prop.className "field"
+                                        prop.htmlFor "average-speed"
+                                        prop.children [
+                                            span "" "Average speed"
+                                            div "input-with-unit" [
+                                                Html.input [
+                                                    prop.id "average-speed"
+                                                    prop.type' "number"
+                                                    prop.min 0.1
+                                                    prop.max 100.0
+                                                    prop.step 0.1
+                                                    prop.value model.Speed
+                                                    prop.required true
+                                                    prop.disabled isSubmitting
+                                                    prop.onChange (SpeedChanged >> dispatch)
+                                                ]
+                                                span "" "km/h"
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                                Html.label [
+                                    prop.className "checkbox-field"
+                                    prop.children [
+                                        Html.input [ prop.type' "checkbox"; prop.isChecked model.IncludeVerticalProfile; prop.disabled isSubmitting; prop.onChange (VerticalProfileChanged >> dispatch) ]
+                                        Html.span [
+                                            prop.children [
+                                                Html.strong [ prop.text "Include atmospheric profile" ]
+                                                Html.small [ prop.text "Add the 3D temperature cross-section where available" ]
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                                div "submit-row" [
+                                    Html.div [
+                                        prop.children [
+                                            text "speed-note" "Travel time assumes a constant speed throughout."
+                                            if not (validationErrors model).IsEmpty then
+                                                Html.p [ prop.className "validation-summary"; prop.role "status"; prop.text (validationErrors model |> String.concat " ") ]
+                                        ]
+                                    ]
+                                    Html.button [
+                                        prop.type' "button"
+                                        prop.className "submit-button"
+                                        prop.disabled (model.State = Submitting || not (validationErrors model).IsEmpty)
+                                        prop.onClick (fun _ -> dispatch Submit)
+                                        prop.children [
+                                            Html.span [ prop.text submitLabel ]
+                                            span "button-arrow" "→"
+                                        ]
+                                    ]
+                                ]
+                            ]
+                            forecastPanel model.State dispatch
+                        ]
+                    ]
+                    Html.aside [
+                        prop.className "side-note"
+                        prop.children [
+                            div "side-icon" [ Html.text "◷" ]
+                            text "eyebrow" "A FORECAST THAT MOVES WITH YOU"
+                            Html.h2 [ prop.text "Every point has a time." ]
+                            text "" "Weather is matched to each location using your estimated arrival time, so the forecast follows your journey."
+                            div "side-divider" [
+                                div "" [ span "timeline-dot" ""; Html.text "Departure" ]
+                                div "" [ span "timeline-dot timeline-dot-muted" ""; Html.text "Along the route" ]
+                                div "" [ span "timeline-dot timeline-dot-end" ""; Html.text "Arrival" ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+            Html.footer [
+                prop.children [
+                    span "" "WAYWEATHER"
+                    span "" "Weather data by Open-Meteo · Map © OpenStreetMap contributors"
+                ]
+            ]
+        ]
+    ]
+
+Program.mkProgram initialModel update view
+|> Program.withReactSynchronous "root"
+|> Program.run
