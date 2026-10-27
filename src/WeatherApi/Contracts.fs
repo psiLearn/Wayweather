@@ -37,6 +37,7 @@ module Contracts =
     [<CLIMutable>]
     type VerticalWeatherDto = {
         AltitudeM: float
+        PressureHpa: Nullable<float>
         TemperatureC: Nullable<float>
         RelativeHumidityPercent: Nullable<float>
         WindSpeedMs: Nullable<float>
@@ -199,6 +200,7 @@ module Contracts =
                             |> Option.map (List.map (fun level ->
                                 {
                                     AltitudeM = float level.Altitude
+                                    PressureHpa = nullable level.PressureHpa
                                     TemperatureC = nullable level.TemperatureC
                                     RelativeHumidityPercent = nullable level.RelativeHumidityPercent
                                     WindSpeedMs = level.WindSpeed |> Option.map float |> nullable

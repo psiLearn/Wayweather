@@ -295,6 +295,7 @@ let ``vertical profile request returns pressure cross section and matching SVG``
     let profile = firstSample.GetProperty("verticalProfile")
     Assert.Equal(JsonValueKind.Array, profile.ValueKind)
     Assert.Equal(25, profile.GetArrayLength())
+    Assert.True(profile[3].GetProperty("pressureHpa").GetDouble() > 0.0)
     Assert.Equal("spherical-earth-msl (approximate; terrain origin assumed coincident)",
         document.RootElement.GetProperty("metadata").GetProperty("verticalProfileHeightReference").GetString())
     Assert.Contains("approximateHeightReference", firstSample.GetProperty("qualityFlags").EnumerateArray() |> Seq.map _.GetString())
@@ -305,7 +306,7 @@ let ``vertical profile request returns pressure cross section and matching SVG``
     Assert.Contains(chartDocument.Descendants(XName.Get("rect", "http://www.w3.org/2000/svg")), fun cell ->
         match cell.Attribute(XName.Get "data-series") with
         | null -> false
-        | attribute -> attribute.Value = "verticalTemperature")
+        | attribute -> attribute.Value = "verticalHumidity")
 }
 
 [<Fact>]

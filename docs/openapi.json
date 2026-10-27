@@ -210,9 +210,10 @@
       },
       "VerticalLevel": {
         "type": "object",
-        "required": ["altitudeM", "temperatureC", "relativeHumidityPercent", "windSpeedMs", "windDirectionDegrees", "cloudCoverPercent"],
+        "required": ["altitudeM", "pressureHpa", "temperatureC", "relativeHumidityPercent", "windSpeedMs", "windDirectionDegrees", "cloudCoverPercent"],
         "properties": {
           "altitudeM": { "type": "number", "minimum": 0, "maximum": 12000, "multipleOf": 500 },
+          "pressureHpa": { "type": ["number", "null"], "minimum": 0, "description": "Interpolated pressure in hectopascals at altitudeM; null where provider height brackets are unavailable." },
           "temperatureC": { "type": ["number", "null"], "description": "Degrees Celsius." },
           "relativeHumidityPercent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
           "windSpeedMs": { "type": ["number", "null"], "minimum": 0, "description": "Metres per second." },

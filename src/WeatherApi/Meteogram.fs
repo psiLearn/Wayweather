@@ -292,83 +292,162 @@ module Meteogram =
         let blue = interpolate 172 43
         $"#{red:X2}{green:X2}{blue:X2}"
 
+    let private humidityColor value =
+        let amount = max 0.0 (min 1.0 (value / 100.0))
+        let interpolate low high = int (float low + (float (high - low) * amount))
+        let red = interpolate 247 8
+        let green = interpolate 251 48
+        let blue = interpolate 255 107
+        $"#{red:X2}{green:X2}{blue:X2}"
+
     let private verticalPanel (samples: ForecastSample array) =
         let index = surfacePanelCount
         let top = panelY index
         let bottom = top + verticalPanelHeight
-        let yPosition altitude = bottom - altitude / 12000.0 * verticalPanelHeight
-        let altitudeLines =
-            [0.0; 3000.0; 6000.0; 9000.0; 12000.0]
-            |> List.collect (fun altitude ->
-                let y = yPosition altitude
+        let minimumPressure = 250.0
+        let maximumPressure = 1050.0
+        let pressurePosition pressure =
+            let bounded = max minimumPressure (min maximumPressure pressure)
+            top + log (bounded / minimumPressure) / log (maximumPressure / minimumPressure) * verticalPanelHeight
+        let pressureLines =
+            [1000.0; 850.0; 700.0; 500.0; 300.0]
+            |> List.collect (fun pressure ->
+                let y = pressurePosition pressure
                 [ line plotLeft y plotRight y "#d7dee8" 1.0 []
-                  label (plotLeft - 10.0) (y + 4.0) (formatted altitude) "#526174" 11.0 [attr "text-anchor" "end"] ])
+                  label (plotLeft - 10.0) (y + 4.0) (formatted pressure) "#526174" 11.0
+                    [attr "text-anchor" "end"; attr "data-pressure-tick" (formatted pressure)] ])
+        let xEdges sampleIndex =
+            let center = xPosition samples sampleIndex
+            let left = if sampleIndex = 0 then plotLeft else (xPosition samples (sampleIndex - 1) + center) / 2.0
+            let right = if sampleIndex = samples.Length - 1 then plotRight else (center + xPosition samples (sampleIndex + 1)) / 2.0
+            left, right
         let cells =
             samples
             |> Array.mapi (fun sampleIndex sample ->
-                let center = xPosition samples sampleIndex
-                let left =
-                    if sampleIndex = 0 then plotLeft
-                    else (xPosition samples (sampleIndex - 1) + center) / 2.0
-                let right =
-                    if sampleIndex = samples.Length - 1 then plotRight
-                    else (center + xPosition samples (sampleIndex + 1)) / 2.0
-                let x = left
-                let cellWidth = right - left
-                sample.VerticalProfile
-                |> Option.defaultValue []
-                |> List.collect (fun level ->
-                    let altitude = float level.Altitude
-                    let cellHeight = verticalPanelHeight * 500.0 / 12000.0
-                    let y = yPosition (altitude + 250.0)
-                    let temperatureCell =
-                        level.TemperatureC
-                        |> Option.map (fun temperature ->
-                            element "rect"
-                                [attr "x" (formatted x); attr "y" (formatted y); attr "width" (formatted cellWidth)
-                                 attr "height" (formatted cellHeight); attr "fill" (temperatureColor temperature)
-                                 attr "data-series" "verticalTemperature"; attr "data-altitude-m" (precise altitude)
-                                 attr "data-temperature-c" (precise temperature)]
-                                [element "title" [] [text $"{formatted altitude} m: {formatted temperature} °C"]])
-                    let cloudCell =
-                        level.CloudCoverPercent
-                        |> Option.filter (fun cover -> cover > 0.0)
-                        |> Option.map (fun cover ->
-                            element "rect"
-                                [attr "x" (formatted x); attr "y" (formatted y); attr "width" (formatted cellWidth)
-                                 attr "height" (formatted cellHeight); attr "fill" "#ffffff"
-                                 attr "fill-opacity" (formatted (0.55 * cover / 100.0)); attr "data-series" "verticalCloud"] [])
-                    [yield! temperatureCell |> Option.toList; yield! cloudCell |> Option.toList]))
+                let left, right = xEdges sampleIndex
+                let levels = sample.VerticalProfile |> Option.defaultValue [] |> List.toArray
+                levels
+                |> Array.mapi (fun levelIndex level ->
+                    match level.PressureHpa, level.RelativeHumidityPercent with
+                    | Some pressure, Some humidity ->
+                        let previousPressure =
+                            if levelIndex = 0 then maximumPressure
+                            else levels[levelIndex - 1].PressureHpa |> Option.defaultValue pressure
+                        let nextPressure =
+                            if levelIndex = levels.Length - 1 then minimumPressure
+                            else levels[levelIndex + 1].PressureHpa |> Option.defaultValue pressure
+                        let firstBoundary = pressurePosition ((previousPressure + pressure) / 2.0)
+                        let secondBoundary = pressurePosition ((pressure + nextPressure) / 2.0)
+                        let y = max top (min firstBoundary secondBoundary)
+                        let cellBottom = min bottom (max firstBoundary secondBoundary)
+                        if cellBottom <= y then None
+                        else
+                            Some(element "rect"
+                                [attr "x" (formatted left); attr "y" (formatted y); attr "width" (formatted (right - left))
+                                 attr "height" (formatted (cellBottom - y)); attr "fill" (humidityColor humidity)
+                                 attr "data-series" "verticalHumidity"; attr "data-altitude-m" (precise (float level.Altitude))
+                                 attr "data-pressure-hpa" (precise pressure); attr "data-humidity-percent" (precise humidity)]
+                                [element "title" [] [text (sprintf "%s m / %s hPa: %s%% humidity" (formatted (float level.Altitude)) (formatted pressure) (formatted humidity))]])
+                    | _ -> None)
+                |> Array.choose id
+                |> Array.toList)
             |> Array.toList
             |> List.concat
+        let pressureAtAltitude target sample =
+            let levels = sample.VerticalProfile |> Option.defaultValue []
+            let pairs =
+                levels
+                |> List.choose (fun level -> level.PressureHpa |> Option.map (fun pressure -> float level.Altitude, pressure))
+                |> List.pairwise
+            let interpolate (lowHeight, lowPressure) (highHeight, highPressure) =
+                let fraction = (target - lowHeight) / (highHeight - lowHeight)
+                exp (log lowPressure + (log highPressure - log lowPressure) * fraction)
+            pairs
+            |> List.tryPick (fun ((lowHeight, lowPressure), (highHeight, highPressure)) ->
+                if lowHeight <= target && target <= highHeight then Some(interpolate (lowHeight, lowPressure) (highHeight, highPressure))
+                else None)
+        let contourLines seriesName select targets colorFor width dash =
+            targets
+            |> List.collect (fun target ->
+                let points =
+                    samples
+                    |> Array.mapi (fun sampleIndex sample ->
+                        let crossing =
+                            sample.VerticalProfile
+                            |> Option.defaultValue []
+                            |> List.pairwise
+                            |> List.tryPick (fun (lower, upper) ->
+                                match select lower, select upper, lower.PressureHpa, upper.PressureHpa with
+                                | Some low, Some high, Some lowPressure, Some highPressure
+                                    when (low <= target && target <= high) || (high <= target && target <= low) ->
+                                    if high = low then Some lowPressure
+                                    else
+                                        let fraction = (target - low) / (high - low)
+                                        Some(exp (log lowPressure + (log highPressure - log lowPressure) * fraction))
+                                | _ -> None)
+                        crossing |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure)
+                    )
+                points
+                |> Array.pairwise
+                |> Array.choose (fun (left, right) ->
+                    match left, right with
+                    | Some(x1, p1), Some(x2, p2) ->
+                        Some(line x1 (pressurePosition p1) x2 (pressurePosition p2) (colorFor target) width
+                            ([attr "data-series" seriesName; attr "data-value" (formatted target)]
+                             @ (if String.IsNullOrEmpty dash then [] else [attr "stroke-dasharray" dash])))
+                    | _ -> None)
+                |> Array.toList)
+        let temperatureContours =
+            contourLines "temperatureContour" _.TemperatureC [-30.0; -20.0; -10.0; 0.0; 10.0; 20.0; 30.0] temperatureColor 1.5 ""
+        let heightContours =
+            [1000.0; 2000.0; 3000.0; 4000.0; 5000.0; 6000.0; 8000.0; 10000.0]
+            |> List.collect (fun altitude ->
+                samples
+                |> Array.mapi (fun sampleIndex sample ->
+                    pressureAtAltitude altitude sample |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure))
+                |> Array.pairwise
+                |> Array.choose (fun (left, right) ->
+                    match left, right with
+                    | Some(x1, p1), Some(x2, p2) ->
+                        Some(line x1 (pressurePosition p1) x2 (pressurePosition p2) "#596579" 0.8 [attr "stroke-dasharray" "3 3"; attr "data-series" "heightContour"; attr "data-height-m" (formatted altitude)])
+                    | _ -> None)
+                |> Array.toList)
         let terrainPoints =
             samples
             |> Array.mapi (fun sampleIndex sample ->
                 sample.RouteSample.TerrainElevation
                 |> Option.map (fun elevation ->
-                    let altitude = max 0.0 (min 12000.0 (float elevation))
-                    $"{formatted (xPosition samples sampleIndex)},{formatted (yPosition altitude)}"))
+                    let pressure = pressureAtAltitude (max 0.0 (float elevation)) sample |> Option.defaultValue maximumPressure
+                    xPosition samples sampleIndex, pressurePosition pressure))
             |> Array.choose id
             |> Array.toList
         let terrainMask =
             match terrainPoints with
             | [] -> []
             | _ :: _ ->
-                let points = String.concat " " (terrainPoints @ [$"{plotRight},{formatted bottom}"; $"{plotLeft},{formatted bottom}"])
+                let points =
+                    terrainPoints
+                    |> List.map (fun (x, y) -> $"{formatted x},{formatted y}")
+                    |> fun values -> String.concat " " (values @ [$"{plotRight},{formatted bottom}"; $"{plotLeft},{formatted bottom}"])
                 [element "polygon" [attr "points" points; attr "fill" "#b8a58a"; attr "fill-opacity" "0.78"; attr "data-series" "terrainMask"] []]
         [ element "rect" [attr "x" (formatted plotLeft); attr "y" (formatted top); attr "width" (formatted plotWidth);
                            attr "height" (formatted verticalPanelHeight); attr "fill" "#ffffff"; attr "stroke" "#bbc6d4"] []
-          yield! altitudeLines
+          yield! pressureLines
           yield! cells
+          yield! pressureLines |> List.filter (fun node -> node.Name.LocalName = "line")
+          yield! heightContours
+          yield! temperatureContours
           yield! terrainMask
+          yield! (terrainPoints |> List.pairwise |> List.map (fun ((x1, y1), (x2, y2)) ->
+              line x1 y1 x2 y2 "#5b4838" 2.0 [attr "data-series" "terrainHeight"]))
           label 18.0 (top + 20.0) "Atmosphere" "#19283b" 14.0 [attr "font-weight" "bold"]
-          label 18.0 (top + 39.0) "Altitude (m)" "#526174" 12.0 []
-          label (plotRight - 225.0) (top + 18.0) "Temperature (°C)" "#39495c" 12.0 []
-          element "rect" [attr "x" (formatted (plotRight - 120.0)); attr "y" (formatted (top + 8.0)); attr "width" "100";
-                           attr "height" "12"; attr "fill" "url(#temperature-gradient)"] []
-          label (plotRight - 120.0) (top + 34.0) "-40" "#526174" 10.0 []
-          label (plotRight - 20.0) (top + 34.0) "+40" "#526174" 10.0 [attr "text-anchor" "end"]
-          label (plotLeft + 8.0) (top + 18.0) "Cloud cover: white overlay" "#68788d" 10.0 [] ]
+          label 18.0 (top + 39.0) "Pressure (hPa)" "#526174" 12.0 []
+          label (plotRight - 228.0) (top + 18.0) "Humidity (%)" "#39495c" 11.0 []
+          element "rect" [attr "x" (formatted (plotRight - 140.0)); attr "y" (formatted (top + 8.0)); attr "width" "120";
+                           attr "height" "12"; attr "fill" "url(#humidity-gradient)"] []
+          label (plotRight - 140.0) (top + 34.0) "0" "#526174" 9.0 []
+          label (plotRight - 20.0) (top + 34.0) "100" "#526174" 9.0 [attr "text-anchor" "end"]
+          label (plotLeft + 8.0) (top + 18.0) "Temp isotherms (°C) · height contours (m)" "#39495c" 10.0 [] ]
 
     let private averageSpeed forecast =
         let seconds = float forecast.Duration
@@ -407,7 +486,7 @@ module Meteogram =
         let height = footerY + 72.0 + footerSpacing
         let content =
             [ box (element "title" [attr "id" "meteogram-title"] [text "Route weather meteogram"])
-              box (element "desc" [] [text "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows temperature by altitude."])
+              box (element "desc" [] [text "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows humidity color, temperature and height contours, and pressure on the vertical axis."])
               box (element "rect" [attr "width" (formatted 1100.0); attr "height" (formatted height); attr "fill" "#f7f9fc"] [])
               box (label plotLeft 36.0 "Route weather meteogram" "#17283c" 24.0 [attr "font-weight" "bold"])
               box (label plotLeft 62.0 $"{forecast.Metadata.Provider} / {forecast.Metadata.Model}" "#42536a" 14.0 [])
@@ -416,9 +495,9 @@ module Meteogram =
                     [element "marker"
                         [attr "id" "wind-arrow"; attr "markerWidth" "7"; attr "markerHeight" "7"; attr "refX" "4"; attr "refY" "3.5"; attr "orient" "auto"]
                         [element "path" [attr "d" "M0,0 L7,3.5 L0,7 Z"; attr "fill" "#19283b"] []]
-                     element "linearGradient" [attr "id" "temperature-gradient"; attr "x1" "0%"; attr "x2" "100%"; attr "y1" "0%"; attr "y2" "0%"]
-                        [element "stop" [attr "offset" "0%"; attr "stop-color" "#2166ac"] []
-                         element "stop" [attr "offset" "100%"; attr "stop-color" "#b2182b"] []]])
+                     element "linearGradient" [attr "id" "humidity-gradient"; attr "x1" "0%"; attr "x2" "100%"; attr "y1" "0%"; attr "y2" "0%"]
+                        [element "stop" [attr "offset" "0%"; attr "stop-color" "#f7fbff"] []
+                         element "stop" [attr "offset" "100%"; attr "stop-color" "#08306b"] []]])
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)
               box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])

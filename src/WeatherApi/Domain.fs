@@ -37,6 +37,7 @@ module Domain =
     }
     type VerticalWeather = {
         Altitude: float<m>
+        PressureHpa: float option
         TemperatureC: float option
         RelativeHumidityPercent: float option
         WindSpeed: float<m/s> option

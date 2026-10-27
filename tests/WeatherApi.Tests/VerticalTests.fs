@@ -74,6 +74,8 @@ let ``vertical interpolation uses a common grid masks terrain and converts heigh
         let at altitude = profile |> List.find (fun level -> float level.Altitude = altitude)
         Assert.True((at 0.0).TemperatureC.IsNone)
         Assert.InRange((at 500.0).TemperatureC.Value, 8.1, 8.5)
+        Assert.InRange((at 500.0).PressureHpa.Value, 930.0, 970.0)
+        Assert.True((at 1000.0).PressureHpa.Value < (at 500.0).PressureHpa.Value)
         Assert.True((at 12000.0).TemperatureC.IsNone)
         Assert.Contains(BelowTerrain, berlinResult.QualityFlags)
         Assert.Contains(ApproximateHeightReference, berlinResult.QualityFlags)

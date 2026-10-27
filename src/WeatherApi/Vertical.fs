@@ -17,6 +17,7 @@ module Vertical =
 
     type private GridValue = {
         AltitudeM: float
+        PressureHpa: float option
         TemperatureC: float option
         RelativeHumidityPercent: float option
         EastWindMs: float option
@@ -69,6 +70,9 @@ module Vertical =
             let components level = windComponents level.WindSpeed level.WindDirectionDegrees
             {
                 AltitudeM = altitude
+                PressureHpa =
+                    interpolateScalar altitude hour.Levels (fun level -> Some(log(float level.PressureHpa))) terrain
+                    |> Option.map exp
                 TemperatureC = interpolateScalar altitude hour.Levels _.TemperatureC terrain
                 RelativeHumidityPercent = interpolateScalar altitude hour.Levels _.RelativeHumidityPercent terrain
                 EastWindMs = interpolateScalar altitude hour.Levels (fun level -> components level |> Option.map fst) terrain
@@ -119,6 +123,7 @@ module Vertical =
                         | _ -> None, None
                     {
                         Altitude = altitude * 1.0<m>
+                        PressureHpa = interpolateField _.PressureHpa altitude
                         TemperatureC = interpolateField _.TemperatureC altitude
                         RelativeHumidityPercent = interpolateField _.RelativeHumidityPercent altitude
                         WindSpeed = windSpeed

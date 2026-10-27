@@ -1,0 +1,36 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: src/WeatherApi/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://0.0.0.0:5080
+    ports:
+      - "5080:5080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:5080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  client:
+    build:
+      context: .
+      dockerfile: src/WeatherApp.Client/Dockerfile
+    working_dir: /workspace/src/WeatherApp.Client
+    command: ["dotnet", "fable", "watch", "src", "--run", "vite"]
+    environment:
+      VITE_HOST: 0.0.0.0
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./src/WeatherApp.Client:/workspace/src/WeatherApp.Client
+      - client_node_modules:/workspace/src/WeatherApp.Client/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  client_node_modules:

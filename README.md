@@ -1,19 +1,45 @@
 # WeatherApp
 
-## Web client
+## Local development
 
-The Fable/Elmish route-planning app lives in [src/WeatherApp.Client](src/WeatherApp.Client/README.md). Start the API as above, then run npm install and npm start from that directory and open http://localhost:5173. It uses Leaflet/OpenStreetMap for route drawing, starts at the browser current position when available, supports GPX and GeoJSON import plus GeoJSON route export, reports route length, requests a consistent 25 forecast samples, and displays the API meteogram. The map and meteogram can each be expanded to fullscreen. The interface and chart share an Arial/Helvetica system font stack. The layout supports phone, tablet, and desktop widths. Browser-local time uses the offset for the selected date, including daylight-saving changes. The light/dark theme follows system preference until manually changed and remembers the selection. Development CORS allows the local Vite origins; deployment configuration and map attribution details are in the client README.
+The quickest way to start both the API and web client is Docker Compose. Install Docker Desktop with its Linux container engine enabled, then run this from the repository root:
+
+```powershell
+docker compose up --build
+```
+
+Open the app at <http://localhost:5173>. The API is available at <http://localhost:5080>. Client source is mounted into the container for Fable/Vite hot reload. Stop the services with `docker compose down`.
+
+For development without Docker, install the .NET SDK configured by `global.json` and Node.js with npm. Start the API in one terminal:
+
+```powershell
+dotnet restore
+dotnet run --project src/WeatherApi --no-launch-profile -- --urls http://localhost:5080
+```
+
+Then start the client in another terminal:
+
+```powershell
+Set-Location src/WeatherApp.Client
+npm install
+npm start
+```
+
+Open <http://localhost:5173>. The Fable/Elmish app uses Leaflet/OpenStreetMap for route drawing, starts at the browser current position when available, supports GPX and GeoJSON import plus GeoJSON route export, reports route length, requests a consistent 25 forecast samples, and displays the API meteogram. The map and meteogram can each be expanded to fullscreen. The interface and chart share an Arial/Helvetica system font stack. The layout supports phone, tablet, and desktop widths. Browser-local time uses the offset for the selected date, including daylight-saving changes. The light/dark theme follows system preference until manually changed and remembers the selection. Development CORS allows the local Vite origins; deployment configuration and map attribution details are in the [client README](src/WeatherApp.Client/README.md).
 
 F# / Giraffe route weather API. The host, provider verification, request contracts, timed route calculation, terrain elevation, surface and pressure-level weather retrieval, interpolation, forecast orchestration, POST/GET endpoints, and SVG meteogram are implemented. Results are held in a bounded in-memory store. See [provider decisions](docs/providers.md), [HTTP/API contracts](docs/contracts.md), [meteogram](docs/meteogram.md), [vertical profiles](docs/vertical-profiles.md), [route calculation](docs/routes.md), [terrain enrichment](docs/elevation.md), [weather providers](docs/weather.md), and [forecast orchestration](docs/forecast-service.md).
 
-Requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`) and PowerShell for the optional live smoke script.
+The API requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`). PowerShell is required for the optional live smoke script.
+
+## Build and test the API
 
 ```powershell
 dotnet restore
 dotnet build --no-restore
 dotnet test --no-build
-dotnet run --project src/WeatherApi --no-launch-profile -- --urls http://localhost:5080
 ```
+
+The client checks are documented in [the client README](src/WeatherApp.Client/README.md).
 
 `GET http://localhost:5080/health` returns HTTP 200 with `{"status":"healthy"}`. This endpoint checks that the host is running; it does not check external weather providers. Unknown routes return HTTP 404.
 

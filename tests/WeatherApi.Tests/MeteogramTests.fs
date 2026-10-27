@@ -177,19 +177,32 @@ let ``renderer handles a one point route without invalid coordinates`` () =
     Assert.DoesNotContain("Infinity", svg)
 
 [<Fact>]
-let ``renderer adds a terrain-masked atmospheric temperature cross section`` () =
+let ``renderer draws humidity, temperature and height against pressure`` () =
     let profile = [
-        { Altitude = 0.0<m>; TemperatureC = None; RelativeHumidityPercent = None; WindSpeed = None
+        { Altitude = 0.0<m>; PressureHpa = None; TemperatureC = None; RelativeHumidityPercent = None; WindSpeed = None
           WindDirectionDegrees = None; CloudCoverPercent = None }
-        { Altitude = 500.0<m>; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 70.0; WindSpeed = Some 4.0<m/s>
+        { Altitude = 500.0<m>; PressureHpa = Some 954.0; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 70.0; WindSpeed = Some 4.0<m/s>
           WindDirectionDegrees = Some 180.0; CloudCoverPercent = Some 50.0 }
-        { Altitude = 1000.0<m>; TemperatureC = Some 5.0; RelativeHumidityPercent = None; WindSpeed = None
+        { Altitude = 1000.0<m>; PressureHpa = Some 900.0; TemperatureC = Some -5.0; RelativeHumidityPercent = None; WindSpeed = None
           WindDirectionDegrees = None; CloudCoverPercent = None }
     ]
-    let svg = Meteogram.render (forecast [{ sample 0 with VerticalProfile = Some profile }])
+    let svg = Meteogram.render (forecast [
+        { sample 0 with VerticalProfile = Some profile }
+        { sample 1 with VerticalProfile = Some profile }
+    ])
     let document = XDocument.Parse svg
     let rectangles = descendants "rect" document
-    Assert.Contains(rectangles, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "verticalTemperature"))
-    Assert.Contains(rectangles, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "verticalCloud"))
+    Assert.Contains(rectangles, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "verticalHumidity"))
+    Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "temperatureContour"))
+    Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "heightContour"))
     Assert.Contains(descendants "polygon" document, fun node -> node.Attribute(XName.Get "data-series").Value = "terrainMask")
+    Assert.Contains(descendants "text" document, fun node -> node.Value = "Pressure (hPa)")
     Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmosphere")
+    let tickY pressure =
+        descendants "text" document
+        |> Array.find (fun node ->
+            node.Attribute(XName.Get "data-pressure-tick")
+            |> Option.ofObj
+            |> Option.exists (fun value -> value.Value = pressure))
+        |> fun node -> Double.Parse(node.Attribute(XName.Get "y").Value, Globalization.CultureInfo.InvariantCulture)
+    Assert.True(tickY "1000" > tickY "300", "Pressure must decrease as the vertical position rises.")

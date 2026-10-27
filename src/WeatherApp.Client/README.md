@@ -4,6 +4,8 @@ This Fable/Elmish browser app draws a supplied route on a Leaflet map, submits i
 
 ## Run locally
 
+For a containerized development environment, install Docker Desktop with its Linux container engine enabled, then run `docker compose up --build` from the repository root. Open <http://localhost:5173>; the API is exposed at <http://localhost:5080>. Source changes are mounted into the client container for Fable/Vite hot reload. Stop the services with `docker compose down`.
+
 Install the .NET SDK configured by the repository's `global.json`, Node.js with npm, and Google Chrome (for the browser tests).
 
 Start the API in one terminal from the repository root with dotnet run --project src/WeatherApi --urls http://localhost:5080.
