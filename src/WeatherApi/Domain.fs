@@ -60,11 +60,20 @@ module Domain =
         VerticalProfile: VerticalWeather list option
         QualityFlags: QualityFlag list
     }
+    type PointForecast = {
+        Position: Position
+        StartUtc: DateTimeOffset
+        EndUtc: DateTimeOffset
+        Samples: ForecastSample list
+        ArrivalUtc: DateTimeOffset option
+    }
     type Forecast = {
         Id: Guid
         Distance: float<km>
         Duration: float<s>
         Samples: ForecastSample list
+        StartPointForecast: PointForecast
+        DestinationPointForecast: PointForecast
         Metadata: ProviderMetadata
         ExpiresAtUtc: DateTimeOffset
     }

@@ -37,6 +37,8 @@ let private forecast samples : Forecast =
         Distance = 1.0<km>
         Duration = 1800.0<s>
         Samples = samples
+        StartPointForecast = { Position = { Latitude = 52.52; Longitude = 13.405 }; StartUtc = departure; EndUtc = departure.AddDays 9.0; Samples = samples; ArrivalUtc = None }
+        DestinationPointForecast = { Position = { Latitude = 52.522; Longitude = 13.407 }; StartUtc = departure; EndUtc = departure.AddDays 9.0; Samples = samples; ArrivalUtc = Some(departure.AddHours 1.0) }
         Metadata = {
             Provider = "provider <unsafe>"
             Model = "model & run"
@@ -167,6 +169,47 @@ let ``renderer keeps endpoint labels and series legends separated`` () =
 
     Assert.True(legendY "Apparent temperature" > legendY "Temperature")
     Assert.True(legendY "Gusts" > legendY "Wind speed")
+
+[<Fact>]
+let ``point meteograms cover nine days and destination marks estimated arrival`` () =
+    let times = [departure; departure.AddDays 4.5; departure.AddDays 9.0]
+    let pointSamples =
+        times
+        |> List.mapi (fun index time ->
+            { sample index with
+                RouteSample = { (sample index).RouteSample with ArrivalUtc = time; Distance = 0.0<km> } })
+    let value = forecast [sample 0; sample 1]
+    let startPoint = { value.StartPointForecast with StartUtc = departure; EndUtc = departure.AddDays 9.0; Samples = pointSamples }
+    let destinationPoint = { value.DestinationPointForecast with StartUtc = departure; EndUtc = departure.AddDays 9.0; Samples = pointSamples; ArrivalUtc = Some(departure.AddDays 4.5) }
+    let startDocument = Meteogram.renderPoint "Start" value startPoint None |> XDocument.Parse
+    let destinationDocument = Meteogram.renderPoint "Destination" value destinationPoint destinationPoint.ArrivalUtc |> XDocument.Parse
+    let markers =
+        descendants "line" destinationDocument
+        |> Array.filter (fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "destination-arrival"))
+    Assert.Empty(descendants "line" startDocument |> Array.filter (fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "destination-arrival")))
+    let marker = Assert.Single markers
+    Assert.Equal("590", marker.Attribute(XName.Get "x1").Value)
+    Assert.Equal("142", marker.Attribute(XName.Get "y1").Value)
+    Assert.Equal("656", marker.Attribute(XName.Get "y2").Value)
+    Assert.Equal(destinationPoint.ArrivalUtc.Value.ToString("O"), marker.Attribute(XName.Get "data-arrival-utc").Value)
+    Assert.Contains(descendants "text" destinationDocument, fun node -> node.Value = "Destination location · nine-day weather forecast")
+
+[<Fact>]
+let ``point meteogram does not clamp arrivals outside its window`` () =
+    let value = forecast [sample 0; sample 1]
+    let startPoint = { value.DestinationPointForecast with StartUtc = departure; EndUtc = departure.AddDays 9.0 }
+    for arrival in [departure.AddTicks(-1L); departure.AddDays(9.0).AddTicks(1L)] do
+        let document = Meteogram.renderPoint "Destination" value startPoint (Some arrival) |> XDocument.Parse
+        Assert.DoesNotContain(descendants "line" document, fun node ->
+            node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "destination-arrival"))
+        Assert.Contains(descendants "text" document, fun node ->
+            node.Value = "Arrival is outside this nine-day window"
+            && node.Attribute(XName.Get "data-arrival-utc").Value = arrival.ToString("O"))
+    let startDocument = Meteogram.renderPoint "Start" value startPoint None |> XDocument.Parse
+    let labels =
+        descendants "text" startDocument
+        |> Array.filter (fun node -> node.Attribute(XName.Get "data-axis-label") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "forecast-time"))
+    Assert.All(labels, fun node -> Assert.Contains("UTC", node.Value))
 
 [<Fact>]
 let ``renderer handles a one point route without invalid coordinates`` () =

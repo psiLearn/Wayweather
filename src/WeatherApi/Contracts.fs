@@ -76,6 +76,8 @@ module Contracts =
         ExpiresAtUtc: DateTimeOffset
         ResultUrl: string
         MeteogramUrl: string
+        StartMeteogramUrl: string
+        DestinationMeteogramUrl: string
     }
 
     let private tryDeparture value =
@@ -225,4 +227,6 @@ module Contracts =
             ExpiresAtUtc = forecast.ExpiresAtUtc.ToUniversalTime()
             ResultUrl = $"/api/v1/route-forecasts/{forecast.Id:D}"
             MeteogramUrl = $"/api/v1/route-forecasts/{forecast.Id:D}/meteogram.svg"
+            StartMeteogramUrl = $"/api/v1/route-forecasts/{forecast.Id:D}/start-meteogram.svg"
+            DestinationMeteogramUrl = $"/api/v1/route-forecasts/{forecast.Id:D}/destination-meteogram.svg"
         }

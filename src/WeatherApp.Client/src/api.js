@@ -37,6 +37,8 @@ export async function createForecast(apiBaseUrl, coordinates, departureTime, ave
     Model: forecast.metadata.model,
     Attribution: (forecast.metadata.attribution ?? []).join(", "),
     ResultUrl: absoluteApiUrl(forecast.resultUrl),
-    MeteogramUrl: absoluteApiUrl(forecast.meteogramUrl)
+    MeteogramUrl: absoluteApiUrl(forecast.meteogramUrl),
+    StartMeteogramUrl: absoluteApiUrl(forecast.startMeteogramUrl),
+    DestinationMeteogramUrl: absoluteApiUrl(forecast.destinationMeteogramUrl)
   };
 }

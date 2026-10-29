@@ -106,6 +106,15 @@ let ``malformed provider data returns a typed error`` body = task {
 }
 
 [<Fact>]
+let ``unexpected provider exception is not reported as an upstream outage`` () = task {
+    use handler = new FakeHandler(fun _ _ -> raise (InvalidOperationException "Unexpected elevation adapter failure"))
+    use client = new HttpClient(handler)
+    let! error = Assert.ThrowsAsync<InvalidOperationException>(fun () ->
+        (provider client (WeatherApiOptions())).Enrich([sample 0], CancellationToken.None) :> Task)
+    Assert.Equal("Unexpected elevation adapter failure", error.Message)
+}
+
+[<Fact>]
 let ``failure stops later batches without returning partial results`` () = task {
     let mutable calls = 0
     use handler = new FakeHandler(fun _ _ ->

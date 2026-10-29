@@ -19,6 +19,8 @@ type ForecastResult = {
     Attribution: string
     ResultUrl: string
     MeteogramUrl: string
+    StartMeteogramUrl: string
+    DestinationMeteogramUrl: string
 }
 
 type TimeMode = BrowserLocal | Utc
@@ -261,8 +263,29 @@ let private forecastPanel state dispatch =
                     Html.img [
                         prop.src forecast.MeteogramUrl
                         prop.alt "Meteogram showing temperature, precipitation, wind and terrain along the route"
-                        prop.className "meteogram"
+                        prop.className "meteogram route-meteogram"
                         prop.custom("onError", (fun _ -> dispatch ForecastImageFailed))
+                    ]
+                ]
+                Html.div [
+                    prop.className "point-meteograms"
+                    prop.children [
+                        for (title, url, alt) in [
+                            "Start location", forecast.StartMeteogramUrl, "Nine-day weather forecast at the route start"
+                            "Destination", forecast.DestinationMeteogramUrl, "Nine-day weather forecast at the destination, with estimated arrival time marked"
+                        ] do
+                            Html.section [
+                                prop.className "point-meteogram-card"
+                                prop.children [
+                                    Html.h3 [ prop.text title ]
+                                    Html.img [
+                                        prop.src url
+                                        prop.alt alt
+                                        prop.className "meteogram point-meteogram"
+                                        prop.custom("onError", (fun _ -> dispatch ForecastImageFailed))
+                                    ]
+                                ]
+                            ]
                     ]
                 ]
                 text "attribution" $"Weather: {forecast.Provider} · {forecast.Attribution}"
@@ -271,6 +294,7 @@ let private forecastPanel state dispatch =
 
 let private view (model: Model) dispatch =
     let isSubmitting = model.State = Submitting
+    let errors = validationErrors model
     let themeToggleLabel, themeToggleText =
         match model.Theme with
         | "dark" -> "Switch to light theme", "☀ Light"
@@ -483,14 +507,14 @@ let private view (model: Model) dispatch =
                                     Html.div [
                                         prop.children [
                                             text "speed-note" "Travel time assumes a constant speed throughout."
-                                            if not (validationErrors model).IsEmpty then
-                                                Html.p [ prop.className "validation-summary"; prop.role "status"; prop.text (validationErrors model |> String.concat " ") ]
+                                            if not errors.IsEmpty then
+                                                Html.p [ prop.className "validation-summary"; prop.role "status"; prop.text (String.concat " " errors) ]
                                         ]
                                     ]
                                     Html.button [
                                         prop.type' "button"
                                         prop.className "submit-button"
-                                        prop.disabled (model.State = Submitting || not (validationErrors model).IsEmpty)
+                                        prop.disabled (isSubmitting || not errors.IsEmpty)
                                         prop.onClick (fun _ -> dispatch Submit)
                                         prop.children [
                                             Html.span [ prop.text submitLabel ]

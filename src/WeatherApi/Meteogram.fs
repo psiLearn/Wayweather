@@ -64,7 +64,7 @@ module Meteogram =
             else float index / float (samples.Length - 1)
         plotLeft + max 0.0 (min 1.0 ratio) * plotWidth
 
-    let private timeTicks (samples: ForecastSample array) =
+    let private timeTicks (samples: ForecastSample array) (formatLabel: ForecastSample -> string) =
         let count = samples.Length
         let tickCount = min 6 count
         if tickCount = 0 then []
@@ -76,10 +76,7 @@ module Meteogram =
                         if tickCount = 1 then 0
                         else tick * (count - 1) / (tickCount - 1)
                     let sample = samples[index]
-                    let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
-                    let distance = formatted (float sample.RouteSample.Distance)
-                    let timeText = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
-                    index, $"{timeText}Z / {distance} km")
+                    index, formatLabel sample)
             let labelBounds ((index, value): int * string) =
                 let x = xPosition samples index
                 let estimatedWidth = float value.Length * 6.2
@@ -306,152 +303,167 @@ module Meteogram =
         let blue = interpolate 230 255 64
         $"#{red:X2}{green:X2}{blue:X2}"
 
-    let private verticalPanel (samples: ForecastSample array) =
-        let index = surfacePanelCount
-        let top = panelY index
-        let bottom = top + verticalPanelHeight
-        let minimumPressure = 250.0
-        let maximumPressure = 1050.0
-        let pressurePosition pressure =
-            let bounded = max minimumPressure (min maximumPressure pressure)
-            top + (bounded - minimumPressure) / (maximumPressure - minimumPressure) * verticalPanelHeight
-        let pressureLines =
-            [1000.0; 850.0; 700.0; 500.0; 300.0]
-            |> List.collect (fun pressure ->
-                let y = pressurePosition pressure
-                [ line plotLeft y plotRight y "#d7dee8" 1.0 []
-                  label (plotLeft - 10.0) (y + 4.0) (formatted pressure) "#526174" 11.0
-                    [attr "text-anchor" "end"; attr "data-pressure-tick" (formatted pressure)] ])
-        let pressureAtAltitude target sample =
-            let levels = sample.VerticalProfile |> Option.defaultValue []
-            let pairs =
-                levels
-                |> List.choose (fun level -> level.PressureHpa |> Option.map (fun pressure -> float level.Altitude, pressure))
-                |> List.pairwise
-            let interpolate (lowHeight, lowPressure) (highHeight, highPressure) =
-                let fraction = (target - lowHeight) / (highHeight - lowHeight)
-                exp (log lowPressure + (log highPressure - log lowPressure) * fraction)
-            pairs
-            |> List.tryPick (fun ((lowHeight, lowPressure), (highHeight, highPressure)) ->
-                if lowHeight <= target && target <= highHeight then Some(interpolate (lowHeight, lowPressure) (highHeight, highPressure))
-                else None)
-        let contourLines seriesName select targets colorFor width dash =
-            targets
-            |> List.collect (fun target ->
-                let points =
-                    samples
-                    |> Array.mapi (fun sampleIndex sample ->
-                        let crossing =
-                            sample.VerticalProfile
-                            |> Option.defaultValue []
-                            |> List.pairwise
-                            |> List.tryPick (fun (lower, upper) ->
-                                match select lower, select upper, lower.PressureHpa, upper.PressureHpa with
-                                | Some low, Some high, Some lowPressure, Some highPressure
-                                    when (low <= target && target <= high) || (high <= target && target <= low) ->
-                                    if high = low then Some lowPressure
-                                    else
-                                        let fraction = (target - low) / (high - low)
-                                        Some(exp (log lowPressure + (log highPressure - log lowPressure) * fraction))
-                                | _ -> None)
-                        crossing |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure)
-                    )
-                points
-                |> Array.pairwise
-                |> Array.choose (fun (left, right) ->
-                    match left, right with
-                    | Some(x1, p1), Some(x2, p2) ->
-                        Some(line x1 (pressurePosition p1) x2 (pressurePosition p2) (colorFor target) width
-                            ([attr "data-series" seriesName; attr "data-value" (formatted target)]
-                             @ (if String.IsNullOrEmpty dash then [] else [attr "stroke-dasharray" dash])))
-                    | _ -> None)
-                |> Array.toList)
-        let temperatureContours =
-            contourLines "temperatureContour" _.TemperatureC [-30.0; -20.0; -10.0; 0.0; 10.0; 20.0; 30.0] temperatureColor 1.5 ""
-        let humidityContours =
-            contourLines "humidityContour" _.RelativeHumidityPercent [20.0; 40.0; 60.0; 80.0] humidityColor 1.5 "3 2"
-        let humidityCells =
-            samples
-            |> Array.mapi (fun sampleIndex sample ->
-                let center = xPosition samples sampleIndex
-                let left =
-                    if sampleIndex = 0 then plotLeft
-                    else (xPosition samples (sampleIndex - 1) + center) / 2.0
-                let right =
-                    if sampleIndex = samples.Length - 1 then plotRight
-                    else (center + xPosition samples (sampleIndex + 1)) / 2.0
-                let levels = sample.VerticalProfile |> Option.defaultValue [] |> List.toArray
-                levels
-                |> Array.mapi (fun levelIndex level ->
-                    match level.PressureHpa, level.RelativeHumidityPercent with
-                    | Some pressure, Some humidity ->
-                        let previousPressure =
-                            if levelIndex = 0 then maximumPressure
-                            else levels[levelIndex - 1].PressureHpa |> Option.defaultValue pressure
-                        let nextPressure =
-                            if levelIndex = levels.Length - 1 then minimumPressure
-                            else levels[levelIndex + 1].PressureHpa |> Option.defaultValue pressure
-                        let firstBoundary = pressurePosition ((previousPressure + pressure) / 2.0)
-                        let secondBoundary = pressurePosition ((pressure + nextPressure) / 2.0)
-                        let y = max top (min firstBoundary secondBoundary)
-                        let cellBottom = min bottom (max firstBoundary secondBoundary)
-                        if cellBottom <= y then None
-                        else
-                            Some(
-                                element "rect"
-                                    [attr "x" (formatted left); attr "y" (formatted y)
-                                     attr "width" (formatted (right - left)); attr "height" (formatted (cellBottom - y))
-                                     attr "fill" (humidityColor humidity); attr "fill-opacity" "0.82"
-                                     attr "data-series" "verticalHumidity"
-                                     attr "data-pressure-hpa" (formatted pressure)
-                                     attr "data-humidity-percent" (formatted humidity)]
-                                    [element "title" [] [text $"Relative humidity: {formatted humidity} percent at {formatted pressure} hPa"]])
-                    | _ -> None)
-                |> Array.choose id
-                |> Array.toList)
-            |> Array.toList
-            |> List.concat
-        let heightContours =
-            [1000.0; 2000.0; 3000.0; 4000.0; 5000.0; 6000.0; 8000.0; 10000.0]
-            |> List.collect (fun altitude ->
+    let private minimumPressure = 250.0
+    let private maximumPressure = 1050.0
+
+    let private pressurePosition top pressure =
+        let bounded = max minimumPressure (min maximumPressure pressure)
+        top + (bounded - minimumPressure) / (maximumPressure - minimumPressure) * verticalPanelHeight
+
+    let private pressureLines top =
+        [1000.0; 850.0; 700.0; 500.0; 300.0]
+        |> List.collect (fun pressure ->
+            let y = pressurePosition top pressure
+            [ line plotLeft y plotRight y "#d7dee8" 1.0 []
+              label (plotLeft - 10.0) (y + 4.0) (formatted pressure) "#526174" 11.0
+                [attr "text-anchor" "end"; attr "data-pressure-tick" (formatted pressure)] ])
+
+    let private pressureAtAltitude target sample =
+        let levels = sample.VerticalProfile |> Option.defaultValue []
+        let pairs =
+            levels
+            |> List.choose (fun level -> level.PressureHpa |> Option.map (fun pressure -> float level.Altitude, pressure))
+            |> List.pairwise
+        let interpolate (lowHeight, lowPressure) (highHeight, highPressure) =
+            let fraction = (target - lowHeight) / (highHeight - lowHeight)
+            exp (log lowPressure + (log highPressure - log lowPressure) * fraction)
+        pairs
+        |> List.tryPick (fun ((lowHeight, lowPressure), (highHeight, highPressure)) ->
+            if lowHeight <= target && target <= highHeight then Some(interpolate (lowHeight, lowPressure) (highHeight, highPressure))
+            else None)
+
+    let private pressureCrossing target select levels =
+        levels
+        |> List.pairwise
+        |> List.tryPick (fun (lower, upper) ->
+            match select lower, select upper, lower.PressureHpa, upper.PressureHpa with
+            | Some low, Some high, Some lowPressure, Some highPressure
+                when (low <= target && target <= high) || (high <= target && target <= low) ->
+                if high = low then Some lowPressure
+                else
+                    let fraction = (target - low) / (high - low)
+                    Some(exp (log lowPressure + (log highPressure - log lowPressure) * fraction))
+            | _ -> None)
+
+    let private contourLines samples top seriesName select targets colorFor width dash =
+        let extraAttributes target =
+            [attr "data-series" seriesName; attr "data-value" (formatted target)]
+            @ (if String.IsNullOrEmpty dash then [] else [attr "stroke-dasharray" dash])
+        targets
+        |> List.collect (fun target ->
+            let points =
                 samples
                 |> Array.mapi (fun sampleIndex sample ->
-                    pressureAtAltitude altitude sample |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure))
-                |> Array.pairwise
-                |> Array.choose (fun (left, right) ->
-                    match left, right with
-                    | Some(x1, p1), Some(x2, p2) ->
-                        Some(line x1 (pressurePosition p1) x2 (pressurePosition p2) "#596579" 0.8 [attr "stroke-dasharray" "3 3"; attr "data-series" "heightContour"; attr "data-height-m" (formatted altitude)])
-                    | _ -> None)
-                |> Array.toList)
-        let terrainPoints =
+                    sample.VerticalProfile
+                    |> Option.defaultValue []
+                    |> pressureCrossing target select
+                    |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure))
+            points
+            |> Array.pairwise
+            |> Array.choose (fun (left, right) ->
+                match left, right with
+                | Some(x1, p1), Some(x2, p2) ->
+                    Some(line x1 (pressurePosition top p1) x2 (pressurePosition top p2) (colorFor target) width (extraAttributes target))
+                | _ -> None)
+            |> Array.toList)
+
+    let private humidityCells samples top bottom =
+        samples
+        |> Array.mapi (fun sampleIndex sample ->
+            let center = xPosition samples sampleIndex
+            let left =
+                if sampleIndex = 0 then plotLeft
+                else (xPosition samples (sampleIndex - 1) + center) / 2.0
+            let right =
+                if sampleIndex = samples.Length - 1 then plotRight
+                else (center + xPosition samples (sampleIndex + 1)) / 2.0
+            let levels = sample.VerticalProfile |> Option.defaultValue [] |> List.toArray
+            levels
+            |> Array.mapi (fun levelIndex level ->
+                match level.PressureHpa, level.RelativeHumidityPercent with
+                | Some pressure, Some humidity ->
+                    let previousPressure =
+                        if levelIndex = 0 then maximumPressure
+                        else levels[levelIndex - 1].PressureHpa |> Option.defaultValue pressure
+                    let nextPressure =
+                        if levelIndex = levels.Length - 1 then minimumPressure
+                        else levels[levelIndex + 1].PressureHpa |> Option.defaultValue pressure
+                    let firstBoundary = pressurePosition top ((previousPressure + pressure) / 2.0)
+                    let secondBoundary = pressurePosition top ((pressure + nextPressure) / 2.0)
+                    let y = max top (min firstBoundary secondBoundary)
+                    let cellBottom = min bottom (max firstBoundary secondBoundary)
+                    if cellBottom <= y then None
+                    else
+                        Some(
+                            element "rect"
+                                [attr "x" (formatted left); attr "y" (formatted y)
+                                 attr "width" (formatted (right - left)); attr "height" (formatted (cellBottom - y))
+                                 attr "fill" (humidityColor humidity); attr "fill-opacity" "0.82"
+                                 attr "data-series" "verticalHumidity"
+                                 attr "data-pressure-hpa" (formatted pressure)
+                                 attr "data-humidity-percent" (formatted humidity)]
+                                [element "title" [] [text $"Relative humidity: {formatted humidity} percent at {formatted pressure} hPa"]])
+                | _ -> None)
+            |> Array.choose id
+            |> Array.toList)
+        |> Array.toList
+        |> List.concat
+
+    let private heightContours samples top =
+        [1000.0; 2000.0; 3000.0; 4000.0; 5000.0; 6000.0; 8000.0; 10000.0]
+        |> List.collect (fun altitude ->
             samples
             |> Array.mapi (fun sampleIndex sample ->
-                sample.RouteSample.TerrainElevation
-                |> Option.map (fun elevation ->
-                    let pressure = pressureAtAltitude (max 0.0 (float elevation)) sample |> Option.defaultValue maximumPressure
-                    xPosition samples sampleIndex, pressurePosition pressure))
-            |> Array.choose id
-            |> Array.toList
-        let terrainMask =
-            match terrainPoints with
-            | [] -> []
-            | _ :: _ ->
-                let points =
-                    terrainPoints
-                    |> List.map (fun (x, y) -> $"{formatted x},{formatted y}")
-                    |> fun values -> String.concat " " (values @ [$"{plotRight},{formatted bottom}"; $"{plotLeft},{formatted bottom}"])
-                [element "polygon" [attr "points" points; attr "fill" "#b8a58a"; attr "fill-opacity" "0.78"; attr "data-series" "terrainMask"] []]
+                pressureAtAltitude altitude sample |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure))
+            |> Array.pairwise
+            |> Array.choose (fun (left, right) ->
+                match left, right with
+                | Some(x1, p1), Some(x2, p2) ->
+                    Some(line x1 (pressurePosition top p1) x2 (pressurePosition top p2) "#596579" 0.8
+                        [attr "stroke-dasharray" "3 3"; attr "data-series" "heightContour"; attr "data-height-m" (formatted altitude)])
+                | _ -> None)
+            |> Array.toList)
+
+    let private terrainPoints samples top =
+        samples
+        |> Array.mapi (fun sampleIndex sample ->
+            sample.RouteSample.TerrainElevation
+            |> Option.map (fun elevation ->
+                let pressure = pressureAtAltitude (max 0.0 (float elevation)) sample |> Option.defaultValue maximumPressure
+                xPosition samples sampleIndex, pressurePosition top pressure))
+        |> Array.choose id
+        |> Array.toList
+
+    let private terrainMask bottom points =
+        match points with
+        | [] -> []
+        | _ :: _ ->
+            let coordinates = points |> List.map (fun (x, y) -> $"{formatted x},{formatted y}")
+            let baseline = [$"{plotRight},{formatted bottom}"; $"{plotLeft},{formatted bottom}"]
+            let polygonPoints = String.concat " " (coordinates @ baseline)
+            [element "polygon" [attr "points" polygonPoints; attr "fill" "#b8a58a"; attr "fill-opacity" "0.78"; attr "data-series" "terrainMask"] []]
+
+    let private verticalPanel (samples: ForecastSample array) =
+        let top = panelY surfacePanelCount
+        let bottom = top + verticalPanelHeight
+        let temperatures =
+            contourLines samples top "temperatureContour" _.TemperatureC
+                [-30.0; -20.0; -10.0; 0.0; 10.0; 20.0; 30.0] temperatureColor 1.5 ""
+        let humidities =
+            contourLines samples top "humidityContour" _.RelativeHumidityPercent
+                [20.0; 40.0; 60.0; 80.0] humidityColor 1.5 "3 2"
+        let humidity = humidityCells samples top bottom
+        let heights = heightContours samples top
+        let terrain = terrainPoints samples top
         [ element "rect" [attr "x" (formatted plotLeft); attr "y" (formatted top); attr "width" (formatted plotWidth);
                            attr "height" (formatted verticalPanelHeight); attr "fill" "#ffffff"; attr "stroke" "#bbc6d4"] []
-          yield! humidityCells
-          yield! pressureLines
-          yield! pressureLines |> List.filter (fun node -> node.Name.LocalName = "line")
-          yield! heightContours
-          yield! temperatureContours
-          yield! humidityContours
-          yield! terrainMask
-          yield! (terrainPoints |> List.pairwise |> List.map (fun ((x1, y1), (x2, y2)) ->
+          yield! humidity
+          yield! pressureLines top
+          yield! heights
+          yield! temperatures
+          yield! humidities
+          yield! terrainMask bottom terrain
+          yield! (terrain |> List.pairwise |> List.map (fun ((x1, y1), (x2, y2)) ->
               line x1 y1 x2 y2 "#5b4838" 2.0 [attr "data-series" "terrainHeight"]))
           label 18.0 (top + 20.0) "Atmosphere" "#19283b" 14.0 [attr "font-weight" "bold"]
           label 18.0 (top + 39.0) "Pressure (hPa)" "#526174" 12.0 []
@@ -463,14 +475,71 @@ module Meteogram =
           label (plotRight - 85.0) (top + 31.0) "50" "#39495c" 9.0 [attr "text-anchor" "middle"]
           label (plotRight - 25.0) (top + 31.0) "100" "#39495c" 9.0 [attr "text-anchor" "end"]
           label (plotLeft + 8.0) (top + 18.0) "Temp isotherms (°C) · height contours (m)" "#39495c" 10.0 [] ]
-
     let private averageSpeed forecast =
         let seconds = float forecast.Duration
         if seconds <= 0.0 then "unavailable"
         else formatted (float forecast.Distance / (seconds / 3600.0))
 
-    let private svgRoot forecast samples =
-        let ticks = timeTicks samples
+    type private ChartWindow = {
+        StartUtc: DateTimeOffset
+        EndUtc: DateTimeOffset
+    }
+
+    type private ChartOptions = {
+        Title: string
+        Description: string
+        HeaderDetail: string
+        AxisLabelKind: string
+        FormatAxisLabel: ForecastSample -> string
+        ArrivalUtc: DateTimeOffset option
+        ArrivalWindow: ChartWindow option
+    }
+
+    let private routeChartOptions (forecast: Forecast) (samples: ForecastSample array) = {
+        Title = "Route weather meteogram"
+        Description = "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows relative humidity shaded from sky blue through white at 50 percent to dark gray, humidity contours, temperature isotherms, height contours, and pressure on the vertical axis."
+        HeaderDetail =
+            let departure = samples |> Array.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)) |> Option.defaultValue "unavailable"
+            $"Departure: {departure}    Average speed: {averageSpeed forecast} km/h    Time zone: UTC"
+        AxisLabelKind = "arrival-distance"
+        FormatAxisLabel = fun sample ->
+            let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
+            let time = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
+            $"{time}Z / {formatted (float sample.RouteSample.Distance)} km"
+        ArrivalUtc = None
+        ArrivalWindow = None
+    }
+
+    let private pointChartOptions (name: string) (pointForecast: PointForecast) arrivalUtc = {
+        Title = $"{name} location · nine-day weather forecast"
+        Description = $"Nine-day surface weather forecast for the {name.ToLowerInvariant()} route endpoint. Times are UTC."
+        HeaderDetail =
+            let start = pointForecast.StartUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            let finish = pointForecast.EndUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            $"Window: {start}–{finish} UTC"
+        AxisLabelKind = "forecast-time"
+        FormatAxisLabel = fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
+        ArrivalUtc = arrivalUtc
+        ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
+    }
+
+    let private arrivalElements options =
+        match options.ArrivalUtc, options.ArrivalWindow with
+        | Some arrival, Some window when arrival >= window.StartUtc && arrival <= window.EndUtc && window.EndUtc > window.StartUtc ->
+            let ratio = (arrival.ToUniversalTime() - window.StartUtc).TotalSeconds / (window.EndUtc - window.StartUtc).TotalSeconds
+            let x = plotLeft + ratio * plotWidth
+            let bottom = panelY (surfacePanelCount - 1) + panelHeight
+            [ line x panelTop x bottom "#c24132" 2.5
+                [attr "stroke-dasharray" "7 5"; attr "data-series" "destination-arrival"; attr "data-arrival-utc" (arrival.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))]
+              label (min (plotRight - 5.0) (x + 6.0)) (panelTop + 14.0) "Arrival" "#c24132" 11.0
+                [attr "data-series" "destination-arrival-label"] ]
+        | Some arrival, Some _ ->
+            [ label plotRight (panelTop - 10.0) "Arrival is outside this nine-day window" "#9b2c20" 11.0
+                [attr "text-anchor" "end"; attr "data-series" "destination-arrival-outside-window"; attr "data-arrival-utc" (arrival.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))] ]
+        | _ -> []
+
+    let private svgRoot (forecast: Forecast) (samples: ForecastSample array) (options: ChartOptions) =
+        let ticks = timeTicks samples options.FormatAxisLabel
         let verticalAvailable =
             samples |> Array.exists (fun sample ->
                 sample.VerticalProfile |> Option.exists (List.exists (fun level -> level.TemperatureC.IsSome)))
@@ -490,8 +559,7 @@ module Meteogram =
                     else "middle"
                 [line x (panelY 0) x finalPanelBottom "#edf0f5" 1.0 []
                  label x (finalPanelBottom + 25.0) value "#39495c" 11.0
-                    [attr "text-anchor" anchor; attr "data-axis-label" "arrival-distance"]])
-        let departure = samples |> Array.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)) |> Option.defaultValue "unavailable"
+                    [attr "text-anchor" anchor; attr "data-axis-label" options.AxisLabelKind]])
         let attribution =
             forecast.Metadata.Attribution
             |> List.distinct
@@ -500,12 +568,12 @@ module Meteogram =
         let footerSpacing = if verticalAvailable then 18.0 else 0.0
         let height = footerY + 72.0 + footerSpacing
         let content =
-            [ box (element "title" [attr "id" "meteogram-title"] [text "Route weather meteogram"])
-              box (element "desc" [] [text "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows relative humidity shaded from sky blue through white at 50 percent to dark gray, humidity contours, temperature isotherms, height contours, and pressure on the vertical axis."])
+            [ box (element "title" [attr "id" "meteogram-title"] [text options.Title])
+              box (element "desc" [] [text options.Description])
               box (element "rect" [attr "width" (formatted 1100.0); attr "height" (formatted height); attr "fill" "#f7f9fc"] [])
-              box (label plotLeft 36.0 "Route weather meteogram" "#17283c" 24.0 [attr "font-weight" "bold"])
+              box (label plotLeft 36.0 options.Title "#17283c" 24.0 [attr "font-weight" "bold"])
               box (label plotLeft 62.0 $"{forecast.Metadata.Provider} / {forecast.Metadata.Model}" "#42536a" 14.0 [])
-              box (label plotLeft 84.0 $"Departure: {departure}    Average speed: {averageSpeed forecast} km/h    Time zone: UTC" "#42536a" 13.0 [])
+              box (label plotLeft 84.0 options.HeaderDetail "#42536a" 13.0 [])
               box (element "defs" []
                     [element "marker"
                         [attr "id" "wind-arrow"; attr "markerWidth" "7"; attr "markerHeight" "7"; attr "refX" "4"; attr "refY" "3.5"; attr "orient" "auto"]
@@ -518,6 +586,7 @@ module Meteogram =
                      ])
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)
+              yield! (arrivalElements options |> List.map box)
               box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])
               if verticalAvailable then
                   box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
@@ -536,5 +605,11 @@ module Meteogram =
     /// Renders the stored forecast into an SVG document; values are supplied as XML nodes so text is escaped.
     let render (forecast: Forecast) =
         let samples = forecast.Samples |> List.toArray
-        let document = XDocument(svgRoot forecast samples)
+        let document = XDocument(svgRoot forecast samples (routeChartOptions forecast samples))
         document.ToString(SaveOptions.DisableFormatting)
+
+    /// Renders the nine-day surface forecast for one route endpoint.
+    let renderPoint (name: string) (forecast: Forecast) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) =
+        let samples = pointForecast.Samples |> List.toArray
+        let options = pointChartOptions name pointForecast arrivalUtc
+        XDocument(svgRoot forecast samples options).ToString(SaveOptions.DisableFormatting)

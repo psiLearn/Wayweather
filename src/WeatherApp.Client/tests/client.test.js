@@ -17,7 +17,9 @@ test("forecast submission sends GeoJSON and maps the API response URLs", async (
         durationSeconds: 9000,
         metadata: { provider: "Open-Meteo", model: "gfs_global", attribution: ["Weather source"] },
         resultUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b",
-        meteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg"
+        meteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg",
+        startMeteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/start-meteogram.svg",
+        destinationMeteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/destination-meteogram.svg"
       })
     };
   };
@@ -45,6 +47,8 @@ test("forecast submission sends GeoJSON and maps the API response URLs", async (
   assert.equal(result.Model, "gfs_global");
   assert.equal(result.ResultUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b");
   assert.equal(result.MeteogramUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg");
+  assert.equal(result.StartMeteogramUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/start-meteogram.svg");
+  assert.equal(result.DestinationMeteogramUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/destination-meteogram.svg");
 });
 
 test("forecast submission surfaces API validation details", async () => {

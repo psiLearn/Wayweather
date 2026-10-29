@@ -115,7 +115,7 @@ module HttpHandlers =
                 | Some forecast -> return! json (Contracts.toResponse forecast) next context
         }
 
-    let getMeteogram (id: string) : HttpHandler =
+    let private getSvg (render: Forecast -> string) (id: string) : HttpHandler =
         fun next context -> task {
             match Guid.TryParse id with
             | false, _ -> return! errorResponse (ResultNotFound Guid.Empty) next context
@@ -125,6 +125,10 @@ module HttpHandlers =
                 | None -> return! errorResponse (ResultNotFound forecastId) next context
                 | Some forecast ->
                     context.Response.ContentType <- "image/svg+xml; charset=utf-8"
-                    do! context.Response.WriteAsync(Meteogram.render forecast, context.RequestAborted)
+                    do! context.Response.WriteAsync(render forecast, context.RequestAborted)
                     return Some context
         }
+
+    let getMeteogram (id: string) : HttpHandler = getSvg Meteogram.render id
+    let getStartMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Start" forecast forecast.StartPointForecast None) id
+    let getDestinationMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Destination" forecast forecast.DestinationPointForecast forecast.DestinationPointForecast.ArrivalUtc) id

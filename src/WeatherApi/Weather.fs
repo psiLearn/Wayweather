@@ -31,6 +31,7 @@ module Weather =
         ForecastElevation: float<m> option
         Attribution: string list
     }
+    type LocationForecast = { Position: Position; Hours: HourlyWeather list }
     /// Only the provider parser can construct a series with verified arrival coverage.
     type SurfaceSeries = private {
         RouteSample: TimedSample
@@ -50,6 +51,7 @@ module Weather =
 
     type IWeatherProvider =
         abstract GetSurface: TimedSample list * CancellationToken -> Task<Result<SurfaceSeries list, AppError>>
+        abstract GetSurfaceWindow: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<LocationForecast list, AppError>>
         abstract GetVertical: TimedSample list * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
 
     [<CLIMutable>]
@@ -138,8 +140,10 @@ module Weather =
                     | _ -> bad "Invalid UTC timestamp."
                 | _ -> bad "Invalid time array.")
             |> Result.bind (fun times ->
-                if times |> List.pairwise |> List.exists (fun (a, b) -> b - a <> TimeSpan.FromHours(1.0)) then
-                    bad "Timestamps must be ordered hourly without gaps."
+                if times |> List.pairwise |> List.exists (fun (a, b) ->
+                    let interval = b - a
+                    interval <> TimeSpan.FromHours(1.0) && interval <> TimeSpan.FromHours(3.0)) then
+                    bad "Timestamps must be ordered at one- or three-hour intervals without gaps."
                 else Ok times)
         | _ -> bad "Expected hourly ISO 8601 timestamps with zero UTC offset."
 
@@ -147,27 +151,30 @@ module Weather =
         let rows =
             columns |> List.fold (fun rows (field, values) ->
                 List.map2 (fun row value -> Map.add field value row) rows values) (List.replicate times.Length Map.empty)
-        List.map2 (fun time row ->
+        List.map2 (fun ((index: int), (time: DateTimeOffset)) row ->
             let value field = Map.tryFind field row |> Option.flatten
+            let precipitationIntervalStart =
+                value "precipitation"
+                |> Option.map (fun _ -> times |> List.tryItem (index - 1) |> Option.defaultValue (time.AddHours(-1.0)))
             { TimeUtc = time; Weather = {
                 TemperatureC = value "temperature_2m"
                 ApparentTemperatureC = value "apparent_temperature"
                 PrecipitationMm = value "precipitation"
                 PrecipitationProbabilityPercent = value "precipitation_probability"
-                PrecipitationIntervalStartUtc = value "precipitation" |> Option.map (fun _ -> time.AddHours(-1.0))
+                PrecipitationIntervalStartUtc = precipitationIntervalStart
                 PrecipitationIntervalEndUtc = value "precipitation" |> Option.map (fun _ -> time)
                 WindSpeed = value "wind_speed_10m" |> Option.map (fun value -> value * 1.0<m/s>)
                 WindDirectionDegrees = value "wind_direction_10m"
                 WindGusts = value "wind_gusts_10m" |> Option.map (fun value -> value * 1.0<m/s>)
                 WeatherCode = value "weather_code" |> Option.map int
-            } }) times rows
+            } }) (times |> List.indexed) rows
 
     let private covers arrival (hours: HourlyWeather list) =
         let present hour = hour.Weather.TemperatureC.IsSome
         (hours |> List.exists (fun hour -> hour.TimeUtc = arrival && present hour))
         || (hours |> List.pairwise |> List.exists (fun (a, b) -> a.TimeUtc < arrival && arrival < b.TimeUtc && present a && present b))
 
-    let private parseLocation model retrieved index sample dto =
+    let private parseLocation model retrieved index (sample: TimedSample) dto =
         if isNull (box dto) || not dto.latitude.HasValue || not dto.longitude.HasValue
            || not (Double.IsFinite dto.latitude.Value && Double.IsFinite dto.longitude.Value)
            || abs dto.latitude.Value > 90.0 || abs dto.longitude.Value > 180.0
@@ -297,7 +304,7 @@ module Weather =
         DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero)
 
     type private Batch = { Samples: TimedSample list; Start: DateTimeOffset; End: DateTimeOffset }
-    let private prepareBatch samples =
+    let private prepareBatch (samples: TimedSample list) =
         match samples with
         | [] -> Error(Validation [{ Field = "samples"; Message = "Weather batch must not be empty." }])
         | first :: rest ->
@@ -305,6 +312,25 @@ module Weather =
             let last = rest |> List.fold (fun latest sample -> max latest (floorHour sample.ArrivalUtc)) (floorHour first.ArrivalUtc)
             if last > DateTimeOffset.MaxValue.AddHours(-1.0) then Error(MissingCoverage "Arrival cannot be bracketed within the supported timestamp range.")
             else Ok { Samples = samples; Start = start; End = last.AddHours(1.0) }
+
+    let private prepareWindowBatches (options: WeatherApiOptions) (samples: TimedSample list) (start: DateTimeOffset) (finish: DateTimeOffset) =
+        let startUtc = floorHour start
+        let endUtc = floorHour finish
+        match samples with
+        | [] -> Error(Validation [{ Field = "samples"; Message = "Weather window must include at least one position." }])
+        | _ when endUtc < startUtc -> Error(Validation [{ Field = "forecastWindow"; Message = "Forecast window end must not precede its start." }])
+        | _ when endUtc - startUtc > TimeSpan.FromDays(9.0) -> Error(Validation [{ Field = "forecastWindow"; Message = "Point forecast window cannot exceed nine days." }])
+        | _ when endUtc > DateTimeOffset.MaxValue.AddHours(-1.0) -> Error(MissingCoverage "Forecast window exceeds the supported timestamp range.")
+        | _ ->
+            samples
+            |> List.chunkBySize options.ForecastBatchSize
+            |> List.map (fun batch -> { Samples = batch; Start = startUtc; End = endUtc })
+            |> Ok
+
+    let private coversWindow start finish (hours: HourlyWeather list) =
+        match hours |> List.tryHead, hours |> List.tryLast with
+        | Some first, Some last -> first.TimeUtc <= start && last.TimeUtc >= finish
+        | _ -> false
 
     let private requestUri (options: WeatherApiOptions) requestedFields batch =
         let numbers (select: TimedSample -> float) = batch.Samples |> List.map (fun sample -> (select sample).ToString("R", CultureInfo.InvariantCulture)) |> String.concat ","
@@ -359,8 +385,7 @@ module Weather =
                     | :? OperationCanceledException when ct.IsCancellationRequested -> return raise (OperationCanceledException(ct))
                     | :? OperationCanceledException -> return Error(ProviderTimeout "Weather provider request timed out.")
                     | :? TimeoutException -> return Error(ProviderTimeout "Weather provider request timed out.")
-                    | :? HttpRequestException -> return Error(ProviderUnavailable "Weather provider could not be reached.")
-                    | _ -> return Error(ProviderUnavailable "Weather provider could not be reached.") })
+                    | :? HttpRequestException -> return Error(ProviderUnavailable "Weather provider could not be reached.") })
             Telemetry.recordCache "weather" (cached.Disposition <> CacheMiss)
             return cached.Value |> Result.bind (parse batch.Samples)
         }
@@ -392,6 +417,30 @@ module Weather =
                     match samples |> List.chunkBySize options.ForecastBatchSize |> traverse prepareBatch with
                     | Error issue -> return Error issue
                     | Ok batches -> return! fetchAll fields (parseResponse options.WeatherModel) batches ct []
+            }
+            member _.GetSurfaceWindow(samples, start, finish, ct) = task {
+                ct.ThrowIfCancellationRequested()
+                let issues = Configuration.validate options
+                if not issues.IsEmpty then
+                    return Error(Validation(issues |> List.map (fun message -> { Field = "weather"; Message = message })))
+                elif samples |> List.exists (fun sample ->
+                    not (Double.IsFinite sample.Position.Latitude && Double.IsFinite sample.Position.Longitude)
+                    || abs sample.Position.Latitude > 90.0 || abs sample.Position.Longitude > 180.0
+                    || (sample.TerrainElevation |> Option.exists (float >> Double.IsFinite >> not))) then
+                    return Error(Validation [{ Field = "samples"; Message = "Invalid weather sample coordinates or elevation." }])
+                else
+                    match prepareWindowBatches options samples start finish with
+                    | Error issue -> return Error issue
+                    | Ok batches ->
+                        match! fetchAll fields (parseResponse options.WeatherModel) batches ct [] with
+                        | Error issue -> return Error issue
+                        | Ok series ->
+                            let startUtc = floorHour start
+                            let endUtc = floorHour finish
+                            if series |> List.exists (fun item -> not (coversWindow startUtc endUtc item.Hours)) then
+                                return Error(MissingCoverage "Weather provider did not cover the complete nine-day point forecast window.")
+                            else
+                                return Ok(series |> List.map (fun item -> { Position = item.Sample.Position; Hours = item.Hours }))
             }
             member _.GetVertical(samples, ct) = task {
                 ct.ThrowIfCancellationRequested()

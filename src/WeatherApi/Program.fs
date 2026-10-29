@@ -87,6 +87,8 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
             else return! HttpHandlers.rateLimitExceeded next context
         })
         GET >=> routef "/api/v1/route-forecasts/%s/meteogram.svg" HttpHandlers.getMeteogram
+        GET >=> routef "/api/v1/route-forecasts/%s/start-meteogram.svg" HttpHandlers.getStartMeteogram
+        GET >=> routef "/api/v1/route-forecasts/%s/destination-meteogram.svg" HttpHandlers.getDestinationMeteogram
         GET >=> routef "/api/v1/route-forecasts/%s" HttpHandlers.getForecast
         setStatusCode 404 >=> json {| Error = "Not found" |}
     ])

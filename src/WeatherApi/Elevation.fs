@@ -86,8 +86,7 @@ module Elevation =
                     | :? OperationCanceledException when cancellationToken.IsCancellationRequested -> return raise (OperationCanceledException(cancellationToken))
                     | :? OperationCanceledException -> return Error(ProviderTimeout "Elevation provider request timed out.")
                     | :? TimeoutException -> return Error(ProviderTimeout "Elevation provider request timed out.")
-                    | :? HttpRequestException -> return Error(unavailable ())
-                    | _ -> return Error(ProviderUnavailable "Elevation provider could not be reached.") })
+                    | :? HttpRequestException -> return Error(unavailable ()) })
             Telemetry.recordCache "elevation" (cached.Disposition <> CacheMiss)
             let result = cached.Value
             if Result.isError result then Telemetry.recordFailure "elevation"

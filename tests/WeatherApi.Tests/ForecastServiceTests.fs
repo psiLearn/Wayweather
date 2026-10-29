@@ -36,6 +36,11 @@ type private ElevationProvider(run: TimedSample list -> CancellationToken -> Tas
 type private WeatherProvider(run: TimedSample list -> CancellationToken -> Task<Result<Weather.SurfaceSeries list, AppError>>) =
     interface Weather.IWeatherProvider with
         member _.GetSurface(samples, token) = run samples token
+        member _.GetSurfaceWindow(samples, _, _, token) = task {
+            match! run samples token with
+            | Error error -> return Error error
+            | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)))
+        }
         member _.GetVertical(_, _) = Task.FromResult(Error(ProviderUnavailable "vertical data unavailable"))
 
 let private options = WeatherApiOptions()
@@ -103,6 +108,26 @@ let ``service returns elevation failure without requesting weather`` () = task {
 }
 
 [<Fact>]
+let ``service rejects an endpoint forecast window outside the timestamp range before provider work`` () = task {
+    let mutable elevationCalled = false
+    let mutable weatherCalled = false
+    let elevation = ElevationProvider(fun _ _ ->
+        elevationCalled <- true
+        Task.FromResult(Error(ProviderUnavailable "unexpected elevation request"))) :> Elevation.IElevationProvider
+    let weather = WeatherProvider(fun _ _ ->
+        weatherCalled <- true
+        Task.FromResult(Error(ProviderUnavailable "unexpected weather request"))) :> Weather.IWeatherProvider
+    let env = Environment(options, elevation, weather, clock)
+    let nearMaximumDeparture = DateTimeOffset.MaxValue.AddDays(-8.0)
+    let! result = ForecastService.create env { request with DepartureUtc = nearMaximumDeparture } CancellationToken.None
+    Assert.False elevationCalled
+    Assert.False weatherCalled
+    match result with
+    | Error(MissingCoverage message) -> Assert.Contains("nine-day", message)
+    | _ -> failwith "Expected a timestamp-range coverage error"
+}
+
+[<Fact>]
 let ``service propagates weather provider failure`` () = task {
     let elevation = ElevationProvider(fun samples _ -> Task.FromResult(Ok(enrichment samples))) :> Elevation.IElevationProvider
     let weather = WeatherProvider(fun _ _ -> Task.FromResult(Error(ProviderTimeout "weather timed out"))) :> Weather.IWeatherProvider
@@ -145,6 +170,11 @@ let ``surface-only forecast does not request pressure-level data`` () = task {
     let weather =
         { new Weather.IWeatherProvider with
             member _.GetSurface(samples, token) = fixtureWeather samples token
+            member _.GetSurfaceWindow(samples, _, _, token) = task {
+                match! fixtureWeather samples token with
+                | Error error -> return Error error
+                | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)))
+            }
             member _.GetVertical(_, _) =
                 verticalRequested <- true
                 Task.FromResult(Error(ProviderUnavailable "must not be called")) }

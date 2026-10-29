@@ -10,7 +10,9 @@ const forecast = {
     attribution: ["Weather data provider"]
   },
   resultUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b",
-  meteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg"
+  meteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg",
+  startMeteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/start-meteogram.svg",
+  destinationMeteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/destination-meteogram.svg"
 };
 
 const chart = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 180"><rect width="600" height="180" fill="#fff"/><text x="20" y="40">Weather along the way</text></svg>';
@@ -56,6 +58,8 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
   });
   await page.route("**/meteogram.svg", (route) =>
     route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
+  await page.route("**/*-meteogram.svg", (route) =>
+    route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
 
   await page.goto("/");
   await addTwoRoutePoints(page);
@@ -76,8 +80,11 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
 
   await expect(page.getByRole("heading", { name: "Weather along your route" })).toBeVisible();
   await expect(page.getByRole("link", { name: "View JSON" })).toHaveAttribute("href", /api\/v1\/route-forecasts/);
-  await expect(page.locator(".meteogram")).toBeVisible();
-  await expect.poll(() => page.locator(".meteogram").evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await expect(page.locator(".route-meteogram")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start location" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Destination" })).toBeVisible();
+  await expect(page.locator(".point-meteogram")).toHaveCount(2);
+  await expect.poll(() => page.locator(".route-meteogram").evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
   expect(submitted.path.type).toBe("LineString");
   expect(submitted.path.coordinates).toHaveLength(2);
   expect(submitted.path.coordinates.every((point) => Array.isArray(point) && point.length === 2)).toBe(true);
@@ -153,6 +160,8 @@ test("map and meteogram controls enter and exit fullscreen", async ({ page }) =>
     route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(forecast) }));
   await page.route("**/meteogram.svg", (route) =>
     route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
+  await page.route("**/*-meteogram.svg", (route) =>
+    route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
 
   await page.goto("/");
   expect(await page.locator("body").evaluate((body) => getComputedStyle(body).fontFamily))
@@ -169,7 +178,7 @@ test("map and meteogram controls enter and exit fullscreen", async ({ page }) =>
 
   await addTwoRoutePoints(page);
   await page.getByRole("button", { name: /Get route forecast/ }).click();
-  await expect(page.locator(".meteogram")).toBeVisible();
+  await expect(page.locator(".route-meteogram")).toBeVisible();
   const chartFullscreenButton = page.getByRole("button", { name: "Toggle meteogram fullscreen" });
   await chartFullscreenButton.click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("meteogram-viewer");
@@ -302,6 +311,8 @@ test("locks route and form edits while a forecast request is in flight", async (
   });
   await page.route("**/meteogram.svg", (route) =>
     route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
+  await page.route("**/*-meteogram.svg", (route) =>
+    route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
 
   await page.goto("/");
   await addTwoRoutePoints(page);
@@ -344,6 +355,8 @@ test("retries when the meteogram has expired or is unavailable", async ({ page }
     }
     return route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart });
   });
+  await page.route("**/*-meteogram.svg", (route) =>
+    route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
 
   await page.goto("/");
   await addTwoRoutePoints(page);
@@ -356,7 +369,7 @@ test("retries when the meteogram has expired or is unavailable", async ({ page }
   await expect.poll(() => forecastRequests).toBe(2);
   await expect.poll(() => chartRequests).toBe(2);
   await expect(page.getByRole("heading", { name: "Weather along your route" })).toBeVisible();
-  await expect.poll(() => page.locator(".meteogram").evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await expect.poll(() => page.locator(".route-meteogram").evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
 });
 
 test("shows API validation errors accessibly and allows retry", async ({ page }) => {

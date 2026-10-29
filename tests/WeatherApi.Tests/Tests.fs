@@ -7,6 +7,7 @@ open System.IO
 open System.Threading
 open System.Threading.Tasks
 open System.Text.Json
+open System.Text.Json.Nodes
 open System.Xml.Linq
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Options
@@ -45,7 +46,39 @@ type private FixtureHandler(surfaceBody: string, verticalBody: string) =
     inherit HttpMessageHandler()
     override _.SendAsync(request, _) =
         let query = Uri.UnescapeDataString(request.RequestUri.Query)
-        let body = if query.Contains("temperature_1000hPa", StringComparison.Ordinal) then verticalBody else surfaceBody
+        let body =
+            if query.Contains("temperature_1000hPa", StringComparison.Ordinal) then verticalBody
+            else
+                let parameter name =
+                    query.TrimStart('?').Split('&')
+                    |> Array.tryPick (fun pair ->
+                        let parts = pair.Split('=', 2)
+                        if parts.Length = 2 && parts[0] = name then Some parts[1] else None)
+                match parameter "start_hour", parameter "end_hour" with
+                | Some startValue, Some endValue ->
+                    match DateTimeOffset.TryParseExact(startValue, "yyyy-MM-ddTHH:mm", Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.AssumeUniversal),
+                          DateTimeOffset.TryParseExact(endValue, "yyyy-MM-ddTHH:mm", Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.AssumeUniversal) with
+                    | (true, startUtc), (true, endUtc) ->
+                        let times = JsonArray()
+                        let mutable time = startUtc
+                        while time <= endUtc do
+                            times.Add(JsonValue.Create(time.ToString("yyyy-MM-ddTHH:mm", Globalization.CultureInfo.InvariantCulture)))
+                            time <- time.AddHours 1.0
+                        let locations = JsonNode.Parse(surfaceBody).AsArray()
+                        for location in locations do
+                            let hourly = location["hourly"].AsObject()
+                            let entries = hourly |> Seq.map (fun entry -> entry.Key, entry.Value.DeepClone()) |> Seq.toArray
+                            for key, original in entries do
+                                let array = JsonArray()
+                                if key = "time" then
+                                    for timeNode in times do array.Add(timeNode.DeepClone())
+                                else
+                                    let value = if original.AsArray().Count > 0 then (original.AsArray()[0]).DeepClone() else null
+                                    for _ in 1 .. times.Count do array.Add(if isNull value then null else value.DeepClone())
+                                hourly[key] <- array
+                        locations.ToJsonString()
+                    | _ -> surfaceBody
+                | _ -> surfaceBody
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(body)))
 
 type private UnknownLengthContent(payload: byte array) =
@@ -217,6 +250,10 @@ let ``OpenAPI examples and response schemas match the Giraffe endpoints`` () = t
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}" "get" "404" "application/problem+json"
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "200" "image/svg+xml"
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "404" "application/problem+json"
+    for endpoint in ["start"; "destination"] do
+        let path = $"/api/v1/route-forecasts/{{id}}/{endpoint}-meteogram.svg"
+        assertResponseDocumented contract path "get" "200" "image/svg+xml"
+        assertResponseDocumented contract path "get" "404" "application/problem+json"
 
     let clock = MutableClock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero))
     let! app, client = startForecastHost clock (TestElevationProvider(None) :> Elevation.IElevationProvider)
@@ -241,6 +278,11 @@ let ``OpenAPI examples and response schemas match the Giraffe endpoints`` () = t
     use! chart = client.GetAsync chartUrl
     Assert.Equal("image/svg+xml", chart.Content.Headers.ContentType.MediaType)
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "200" chart.Content.Headers.ContentType.MediaType
+    for endpoint in ["start"; "destination"] do
+        let path = response.RootElement.GetProperty(endpoint + "MeteogramUrl").GetString()
+        use! pointChart = client.GetAsync(path)
+        Assert.Equal(HttpStatusCode.OK, pointChart.StatusCode)
+        Assert.Equal("image/svg+xml", pointChart.Content.Headers.ContentType.MediaType)
 }
 
 [<Fact>]
@@ -261,6 +303,8 @@ let ``POST creates a forecast that GET retrieves`` () = task {
     Assert.Equal(created.Headers.Location.OriginalString, document.RootElement.GetProperty("resultUrl").GetString())
     let chartUrl = document.RootElement.GetProperty("meteogramUrl").GetString()
     Assert.Equal($"/api/v1/route-forecasts/{id}/meteogram.svg", chartUrl)
+    Assert.Equal($"/api/v1/route-forecasts/{id}/start-meteogram.svg", document.RootElement.GetProperty("startMeteogramUrl").GetString())
+    Assert.Equal($"/api/v1/route-forecasts/{id}/destination-meteogram.svg", document.RootElement.GetProperty("destinationMeteogramUrl").GetString())
     let createdSample = document.RootElement.GetProperty("samples").[0]
     let verticalProfile = createdSample.GetProperty("verticalProfile")
     let verticalReference = document.RootElement.GetProperty("metadata").GetProperty("verticalProfileHeightReference")
@@ -277,6 +321,15 @@ let ``POST creates a forecast that GET retrieves`` () = task {
     let! svg = chart.Content.ReadAsStringAsync()
     let chartDocument = XDocument.Parse svg
     Assert.Equal("svg", chartDocument.Root.Name.LocalName)
+    for endpoint in ["start"; "destination"] do
+        use! pointChart = client.GetAsync($"/api/v1/route-forecasts/{id}/{endpoint}-meteogram.svg")
+        Assert.Equal(HttpStatusCode.OK, pointChart.StatusCode)
+        let! pointSvg = pointChart.Content.ReadAsStringAsync()
+        let pointDocument = XDocument.Parse pointSvg
+        Assert.Equal("svg", pointDocument.Root.Name.LocalName)
+        if endpoint = "destination" then
+            Assert.Contains(pointDocument.Descendants(XName.Get("line", "http://www.w3.org/2000/svg")), fun line ->
+                line.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "destination-arrival"))
 }
 
 [<Fact>]

@@ -18,6 +18,8 @@ let private forecast id expiry : Forecast = {
     Distance = 0.0<km>
     Duration = 0.0<s>
     Samples = []
+    StartPointForecast = { Position = { Latitude = 0.0; Longitude = 0.0 }; StartUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero); EndUtc = DateTimeOffset(2026, 10, 29, 21, 0, 0, TimeSpan.Zero); Samples = []; ArrivalUtc = None }
+    DestinationPointForecast = { Position = { Latitude = 0.0; Longitude = 0.0 }; StartUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero); EndUtc = DateTimeOffset(2026, 10, 29, 21, 0, 0, TimeSpan.Zero); Samples = []; ArrivalUtc = None }
     Metadata = {
         Provider = "test"
         Model = "test"

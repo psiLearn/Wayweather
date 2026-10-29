@@ -34,6 +34,26 @@ let private mutate change =
     let root = JsonNode.Parse(fixture()).AsArray()
     change root
     root.ToJsonString()
+let private nineDayBody (startUtc: DateTimeOffset) (endUtc: DateTimeOffset) =
+    let root = JsonNode.Parse(fixture()).AsArray()
+    let times = JsonArray()
+    let mutable time = startUtc
+    while time <= endUtc do
+        times.Add(JsonValue.Create(time.ToString("yyyy-MM-ddTHH:mm", Globalization.CultureInfo.InvariantCulture)))
+        let next = if time < startUtc.AddHours 120.0 then time.AddHours 1.0 else time.AddHours 3.0
+        time <- next
+    for location in root do
+        let hourly = location["hourly"].AsObject()
+        let entries = hourly |> Seq.map (fun entry -> entry.Key, entry.Value.DeepClone()) |> Seq.toArray
+        for key, original in entries do
+            let values = JsonArray()
+            if key = "time" then
+                for timestamp in times do values.Add(timestamp.DeepClone())
+            else
+                let value = (original.AsArray()[0]).DeepClone()
+                for _ in 1 .. times.Count do values.Add(value.DeepClone())
+            hourly[key] <- values
+    root.ToJsonString()
 let private fetch body input = task {
     use handler = new Handler(fun _ _ -> Task.FromResult(jsonResponse body))
     use client = new HttpClient(handler)
@@ -93,6 +113,29 @@ let ``request includes both coordinates and upper hour for final arrival`` () = 
     let input = samples |> List.mapi (fun index value -> { value with ArrivalUtc = value.ArrivalUtc.AddHours(float index) })
     let! result = (provider client).GetSurface(input, CancellationToken.None)
     Assert.True(Result.isOk result)
+}
+
+[<Fact>]
+let ``point forecast window covers nine days and preserves three hour precipitation intervals`` () = task {
+    let startUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
+    let endUtc = startUtc.AddDays 9.0
+    let body = nineDayBody startUtc endUtc
+    use handler = new Handler(fun request _ ->
+        let query = Uri.UnescapeDataString(request.RequestUri.Query)
+        Assert.Contains("start_hour=2026-10-20T21:00", query)
+        Assert.Contains("end_hour=2026-10-29T21:00", query)
+        Task.FromResult(jsonResponse body))
+    use client = new HttpClient(handler)
+    let endpoints = samples |> List.map (fun value -> { value with ArrivalUtc = startUtc })
+    let! result = (provider client).GetSurfaceWindow(endpoints, startUtc, endUtc, CancellationToken.None)
+    let locations = unwrap result
+    Assert.Equal(2, locations.Length)
+    for location in locations do
+        Assert.Equal(startUtc, (first location.Hours).TimeUtc)
+        Assert.Equal(endUtc, (location.Hours |> List.last).TimeUtc)
+        let afterFiveDays = location.Hours |> List.find (fun hour -> hour.TimeUtc = startUtc.AddHours 123.0)
+        Assert.Equal(Some(afterFiveDays.TimeUtc.AddHours(-3.0)), afterFiveDays.Weather.PrecipitationIntervalStartUtc)
+        Assert.Equal(Some afterFiveDays.TimeUtc, afterFiveDays.Weather.PrecipitationIntervalEndUtc)
 }
 
 [<Fact>]
@@ -208,6 +251,14 @@ let ``provider HTTP failure is explicit`` () = task {
     use client = new HttpClient(handler)
     let! result = (provider client).GetSurface(samples, CancellationToken.None)
     match result with Error(ProviderUnavailable _) -> () | _ -> failwith "Expected provider error"
+}
+
+[<Fact>]
+let ``unexpected provider exception is not reported as an upstream outage`` () = task {
+    use handler = new Handler(fun _ _ -> raise (InvalidOperationException "Unexpected provider adapter failure"))
+    use client = new HttpClient(handler)
+    let! error = Assert.ThrowsAsync<InvalidOperationException>(fun () -> (provider client).GetSurface(samples, CancellationToken.None) :> Task)
+    Assert.Equal("Unexpected provider adapter failure", error.Message)
 }
 
 [<Fact>]

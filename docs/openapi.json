@@ -109,6 +109,28 @@
           "404": { "$ref": "#/components/responses/ForecastNotFound" }
         }
       }
+    },
+    "/api/v1/route-forecasts/{id}/start-meteogram.svg": {
+      "parameters": [ { "$ref": "#/components/parameters/ForecastId" } ],
+      "get": {
+        "operationId": "getStartMeteogram",
+        "summary": "Render the nine-day start-location meteogram as SVG",
+        "responses": {
+          "200": { "description": "Surface weather at the route start for the nine days from the selected departure hour.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } },
+          "404": { "$ref": "#/components/responses/ForecastNotFound" }
+        }
+      }
+    },
+    "/api/v1/route-forecasts/{id}/destination-meteogram.svg": {
+      "parameters": [ { "$ref": "#/components/parameters/ForecastId" } ],
+      "get": {
+        "operationId": "getDestinationMeteogram",
+        "summary": "Render the nine-day destination meteogram as SVG",
+        "responses": {
+          "200": { "description": "Surface weather at the destination for the nine days from departure; a vertical line marks estimated arrival.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } },
+          "404": { "$ref": "#/components/responses/ForecastNotFound" }
+        }
+      }
     }
   },
   "components": {
@@ -163,7 +185,7 @@
       },
       "ForecastResponse": {
         "type": "object",
-        "required": ["id", "totalDistanceKm", "durationSeconds", "samples", "metadata", "expiresAtUtc", "resultUrl", "meteogramUrl"],
+        "required": ["id", "totalDistanceKm", "durationSeconds", "samples", "metadata", "expiresAtUtc", "resultUrl", "meteogramUrl", "startMeteogramUrl", "destinationMeteogramUrl"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "totalDistanceKm": { "type": "number", "minimum": 0, "description": "Route length in kilometres." },
@@ -172,7 +194,9 @@
           "metadata": { "$ref": "#/components/schemas/ForecastMetadata" },
           "expiresAtUtc": { "type": "string", "format": "date-time" },
           "resultUrl": { "type": "string", "format": "uri-reference" },
-          "meteogramUrl": { "type": "string", "format": "uri-reference" }
+          "meteogramUrl": { "type": "string", "format": "uri-reference" },
+          "startMeteogramUrl": { "type": "string", "format": "uri-reference" },
+          "destinationMeteogramUrl": { "type": "string", "format": "uri-reference" }
         },
         "additionalProperties": false
       },
