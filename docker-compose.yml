@@ -20,7 +20,7 @@ services:
       context: .
       dockerfile: src/WeatherApp.Client/Dockerfile
     working_dir: /workspace/src/WeatherApp.Client
-    command: ["dotnet", "fable", "watch", "src", "--run", "vite"]
+    command: ["fable", "watch", "src", "--run", "vite"]
     environment:
       VITE_HOST: 0.0.0.0
     ports:

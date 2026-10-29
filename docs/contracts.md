@@ -14,7 +14,7 @@ The opt-in [live-provider smoke script](../scripts/live-provider-smoke.ps1) uses
   "departureTime": "2026-10-21T08:00:00+02:00",
   "averageSpeedKmh": 5.0,
   "includeVerticalProfile": true,
-  "sampleCount": 25
+  "sampleCount": 101
 }
 ```
 

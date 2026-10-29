@@ -8,6 +8,8 @@ open Browser.Types
 open Feliz
 open WeatherApp.Client
 
+let private forecastSampleCount = 101
+
 type ForecastResult = {
     Id: string
     TotalDistanceKm: float
@@ -32,11 +34,13 @@ type Model = {
     IncludeVerticalProfile: bool
     State: ForecastState
     Theme: string
+    MapNotice: string option
 }
 
 type Msg =
     | AddPoint of Position
     | UndoPoint
+    | ReverseRoute
     | ClearRoute
     | DepartureChanged of string
     | TimeModeChanged of TimeMode
@@ -51,6 +55,9 @@ type Msg =
     | RouteImportFailed of string
     | ImportRouteFile of HTMLInputElement
     | SaveRoute
+    | LocateMe
+    | LocationCentered
+    | LocationFailed of string
 
 module BrowserInterop =
     [<Import("mountMap", "./map.js")>]
@@ -59,8 +66,8 @@ module BrowserInterop =
     [<Import("updateRoute", "./map.js")>]
     let updateRoute (coordinates: float array array) : unit = jsNative
 
-    [<Import("centerMap", "./map.js")>]
-    let centerMap (latitude: float) (longitude: float) : unit = jsNative
+    [<Import("locateMap", "./map.js")>]
+    let locateMap () : JS.Promise<unit> = jsNative
 
     [<Import("suggestedLocalDateTime", "./browser.js")>]
     let suggestedLocalDateTime () : string = jsNative
@@ -111,6 +118,7 @@ let private initialModel () =
         IncludeVerticalProfile = false
         State = Editing
         Theme = BrowserInterop.initializeTheme ()
+        MapNotice = None
     }, Cmd.none
 
 let update message model =
@@ -126,7 +134,7 @@ let update message model =
             | _ -> "dark"
         BrowserInterop.setTheme theme
         { model with Theme = theme }, Cmd.none
-    | RouteImported positions -> { model with Positions = positions; State = Editing }, Cmd.none
+    | RouteImported positions -> { model with Positions = positions; State = Editing; MapNotice = None }, Cmd.none
     | RouteImportFailed message -> { model with State = Failed message }, Cmd.none
     | ImportRouteFile input ->
         let command =
@@ -139,12 +147,23 @@ let update message model =
     | SaveRoute ->
         BrowserInterop.saveGeoJsonRoute (Planner.geoJsonCoordinates model.Positions)
         model, Cmd.none
+    | LocateMe ->
+        let command =
+            Cmd.OfPromise.either
+                (fun () -> BrowserInterop.locateMap ())
+                ()
+                (fun () -> LocationCentered)
+                (fun error -> LocationFailed error.Message)
+        { model with MapNotice = Some "Finding your current position…" }, command
+    | LocationCentered -> { model with MapNotice = Some "Map centered on your current position." }, Cmd.none
+    | LocationFailed message -> { model with MapNotice = Some message }, Cmd.none
     | _ when model.State = Submitting -> model, Cmd.none
-    | AddPoint point -> { model with Positions = model.Positions @ [point]; State = Editing }, Cmd.none
+    | AddPoint point -> { model with Positions = model.Positions @ [point]; State = Editing; MapNotice = None }, Cmd.none
     | UndoPoint ->
         let positions = Planner.removeLastPoint model.Positions
-        { model with Positions = positions; State = Editing }, Cmd.none
-    | ClearRoute -> { model with Positions = []; State = Editing }, Cmd.none
+        { model with Positions = positions; State = Editing; MapNotice = None }, Cmd.none
+    | ReverseRoute -> { model with Positions = Planner.reverseRoute model.Positions; State = Editing; MapNotice = None }, Cmd.none
+    | ClearRoute -> { model with Positions = []; State = Editing; MapNotice = None }, Cmd.none
     | DepartureChanged value ->
         let offset =
             match model.TimeMode with
@@ -171,7 +190,7 @@ let update message model =
                             departure
                             speed
                             model.IncludeVerticalProfile
-                            25)
+                            forecastSampleCount)
                     ()
                     ForecastReceived
                     ForecastFailed
@@ -318,18 +337,27 @@ let private view (model: Model) dispatch =
                                         div "" [ Html.strong [ prop.text "Draw your route" ]; span "" "Click the map to add points" ]
                                     ]
                                     div "map-actions" [
-                                        Html.label [ prop.className "text-button file-button"; prop.htmlFor "route-file"; prop.text "Import" ]
+                                        Html.button [
+                                            prop.type' "button"
+                                            prop.className "text-button location-button"
+                                            prop.ariaLabel "Center map on my current position"
+                                            prop.disabled isSubmitting
+                                            prop.onClick (fun _ -> dispatch LocateMe)
+                                            prop.children [Html.span [prop.className "location-symbol"; prop.ariaHidden true; prop.text "◎"]; Html.text " My location"]
+                                        ]
                                         Html.input [
                                             prop.id "route-file"
                                             prop.type' "file"
                                             prop.accept ".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json"
-                                            prop.className "visually-hidden"
+                                            prop.className "route-file-input"
+                                            prop.ariaLabel "Import route file"
                                             prop.disabled isSubmitting
                                             prop.custom("onChange", (fun (event: Browser.Types.Event) -> dispatch (ImportRouteFile (event.target :?> HTMLInputElement))))
                                         ]
                                         Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch SaveRoute); prop.text "Save" ]
                                         Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.text "Undo" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.ariaLabel "Reverse route direction"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch ReverseRoute); prop.text "Reverse" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button danger-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
                                         Html.button [ prop.type' "button"; prop.className "text-button fullscreen-button"; prop.ariaLabel "Toggle map fullscreen"; prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "map-card" |> ignore); prop.text "⛶ Map" ]
                                     ]
                                 ]
@@ -338,9 +366,20 @@ let private view (model: Model) dispatch =
                                     div "route-length" [
                                         span "route-length-label" "ROUTE LENGTH"
                                         Html.strong [ prop.text (sprintf "%.2f km" (Planner.routeLengthKm model.Positions)) ]
-                                        span "route-point-count" (sprintf "%d points · 25 forecast samples" model.Positions.Length)
+                                        span "route-point-count" (sprintf "%d points · %d forecast samples" model.Positions.Length forecastSampleCount)
                                     ]
-                                text "map-hint" (if isSubmitting then "Forecast request in progress." elif model.Positions.IsEmpty then "Click the map to add your first point, or focus it and press Enter to add its center. Add at least two points to create a route." else $"{model.Positions.Length} route point(s), in travel order. Focus the map and press Enter to add its center.")
+                                Html.p [
+                                    prop.className "map-hint"
+                                    prop.role "status"
+                                    prop.ariaLive.polite
+                                    prop.text (
+                                        match model.MapNotice with
+                                        | Some notice -> notice
+                                        | None when isSubmitting -> "Forecast request in progress."
+                                        | None when model.Positions.IsEmpty -> "Click the map to add your first point, or focus it and press Enter to add its center. Add at least two points to create a route."
+                                        | None -> $"{model.Positions.Length} route point(s), in travel order. Use Reverse to swap travel direction. Focus the map and press Enter to add its center."
+                                    )
+                                ]
                                 Html.ol [
                                     prop.className "visually-hidden"
                                     prop.ariaLabel "Route points in travel order"

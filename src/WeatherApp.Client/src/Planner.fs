@@ -26,6 +26,9 @@ module Planner =
     let removeLastPoint (positions: Position list) =
         positions |> List.truncate (max 0 (positions.Length - 1))
 
+    let reverseRoute (positions: Position list) =
+        List.rev positions
+
     let trySpeed (value: string) =
         let isNumeric =
             not (String.IsNullOrEmpty value)

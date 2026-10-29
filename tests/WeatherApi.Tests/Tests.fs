@@ -303,10 +303,10 @@ let ``vertical profile request returns pressure cross section and matching SVG``
     use! chart = client.GetAsync($"/api/v1/route-forecasts/{id}/meteogram.svg")
     let! svg = chart.Content.ReadAsStringAsync()
     let chartDocument = XDocument.Parse svg
-    Assert.Contains(chartDocument.Descendants(XName.Get("rect", "http://www.w3.org/2000/svg")), fun cell ->
-        match cell.Attribute(XName.Get "data-series") with
+    Assert.Contains(chartDocument.Descendants(XName.Get("line", "http://www.w3.org/2000/svg")), fun contour ->
+        match contour.Attribute(XName.Get "data-series") with
         | null -> false
-        | attribute -> attribute.Value = "verticalHumidity")
+        | attribute -> attribute.Value = "humidityContour")
 }
 
 [<Fact>]

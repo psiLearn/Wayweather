@@ -28,7 +28,7 @@ test("forecast submission sends GeoJSON and maps the API response URLs", async (
     "2026-10-20T19:30:00Z",
     5,
     true,
-    25
+    101
   );
 
   assert.equal(sentUrl, "http://localhost:5080/api/v1/route-forecasts");
@@ -39,7 +39,7 @@ test("forecast submission sends GeoJSON and maps the API response URLs", async (
     departureTime: "2026-10-20T19:30:00Z",
     averageSpeedKmh: 5,
     includeVerticalProfile: true,
-    sampleCount: 25
+    sampleCount: 101
   });
   assert.equal(result.TotalDistanceKm, 12.5);
   assert.equal(result.Model, "gfs_global");

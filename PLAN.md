@@ -276,13 +276,13 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 Recent client refinements:
 
-- [x] Request exactly 25 evenly spaced route weather samples, including endpoints, so the meteogram time/distance axis uses a constant point count.
+- [x] Request exactly 101 evenly spaced route weather samples, including endpoints, so the meteogram time/distance axis uses a constant point count.
 - [x] Display route length, save routes as GeoJSON, and import GPX tracks/routes or GeoJSON LineStrings/Features.
 - [x] Adapt map controls, settings, route length, and layout for phone, tablet, and desktop widths.
 - [x] Add enter/exit fullscreen controls for the map and meteogram, retain visible controls in fullscreen, and use the same system font stack for the app and generated SVG chart.
 - [x] Start the local API and Fable/Vite client together with Docker Compose, with source-mounted client hot reload and documented local URLs.
 - [x] Start route planning at the browser's current position when location is available, and preserve the manual-map fallback when unavailable or denied.
-- [x] Plot the atmospheric cross-section with humidity-shaded cells, temperature and height contours, and pressure on a logarithmic vertical axis.
+- [x] Plot the atmospheric cross-section with humidity contours, temperature and height contours, and pressure on a linear vertical axis.
 
 ## References
 

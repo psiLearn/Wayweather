@@ -29,6 +29,17 @@ let client_undo_removes_only_the_last_route_point () =
     Assert.Empty(Planner.removeLastPoint [])
 
 [<Fact>]
+let client_reverses_route_direction_without_changing_its_points () =
+    let route = [
+        { Latitude = 52.52; Longitude = 13.405 }
+        { Latitude = 50.11; Longitude = 8.68 }
+        { Latitude = 47.37; Longitude = 8.54 }
+    ]
+    Assert.Equal<Position list>([route[2]; route[1]; route[0]], Planner.reverseRoute route)
+    Assert.Empty(Planner.reverseRoute [])
+    Assert.Equal<Position list>([route[0]], Planner.reverseRoute [route[0]])
+
+[<Fact>]
 let client_converts_coordinates_to_geojson_longitude_latitude_order () =
     let coordinates =
         Planner.geoJsonCoordinates [

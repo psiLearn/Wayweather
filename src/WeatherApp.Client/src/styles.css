@@ -82,13 +82,18 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 54px); line-height: 1.08; letter-spa
 .map-toolbar strong { font-size: 13px; }
 .map-toolbar > div > div > span { margin-top: 3px; color: var(--ink-faint); font-size: 11px; }
 .map-actions { display: flex; gap: 6px; }
-.file-button { display: inline-flex; align-items: center; cursor: pointer; }
+.route-file-input { width: 190px; max-width: 100%; min-width: 0; color: var(--ink-soft); font-size: 11px; }
+.route-file-input::file-selector-button { margin-right: 6px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink-soft); font: inherit; cursor: pointer; }
+.route-file-input::file-selector-button:hover { border-color: var(--accent); color: var(--accent-strong); }
 .route-length { display: flex; align-items: baseline; gap: 10px; padding: 11px 19px; border-top: 1px solid var(--line); background: var(--surface-muted); }
 .route-length-label { color: var(--ink-faint); font-size: 9px; font-weight: 700; letter-spacing: .8px; }
 .route-length strong { color: var(--accent-strong); font-size: 14px; }
 .route-point-count { margin-left: auto; color: var(--ink-faint); font-size: 10px; }
 .text-button { padding: 7px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--ink-soft); font-size: 11px; cursor: pointer; }
 .text-button:disabled { opacity: .4; cursor: default; }
+.location-button { display: inline-flex; align-items: center; gap: 3px; color: var(--accent-strong); }
+.location-symbol { color: #1688ff; font-size: 18px; line-height: 1; }
+.danger-button:not(:disabled):hover { color: #a33434; background: rgb(163 52 52 / 8%); }
 .route-map { height: 300px; background: #e8eeea; }
 .leaflet-container { font-family: inherit; }
 .route-map:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
@@ -97,6 +102,7 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 54px); line-height: 1.08; letter-spa
 :root[data-theme="dark"] .leaflet-control-attribution { background: rgb(27 38 36 / 88%); color: #d4dfd9; }
 :root[data-theme="dark"] .leaflet-control-attribution a { color: #8dd5c2; }
 .route-marker { background: transparent; border: 0; }
+#route-map .leaflet-overlay-pane path[fill="#1688ff"] { filter: drop-shadow(0 1px 3px rgb(16 37 67 / 55%)); }
 .route-marker span { width: 28px; height: 28px; display: grid; place-items: center; color: #fff; background: #167d73; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 2px 9px rgb(14 44 39 / 30%); font: 700 11px Arial, Helvetica, sans-serif; }
 .map-hint { margin: 0; padding: 12px 19px; color: var(--ink-faint); font-size: 11px; }
 .route-note { display: flex; align-items: center; gap: 7px; margin: 12px 2px 27px; color: var(--ink-faint); font-size: 11px; }
@@ -191,6 +197,7 @@ footer span:first-child { font-weight: 700; letter-spacing: 1px; }
 @media (max-width: 420px) {
   .map-toolbar { align-items: flex-start; flex-direction: column; gap: 10px; }
   .map-actions { width: 100%; justify-content: flex-end; }
+  .route-file-input { width: 100%; }
   .text-button { padding: 8px 9px; }
   .route-length { padding: 10px 12px; gap: 7px; flex-wrap: wrap; }
   .route-point-count { width: 100%; margin-left: 0; }

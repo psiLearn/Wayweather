@@ -43,6 +43,11 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
 
   await page.goto("/");
   await addTwoRoutePoints(page);
+  const routePoints = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
+  const originalPoints = await routePoints.allInnerTexts();
+  await page.getByRole("button", { name: "Reverse route direction" }).click();
+  await expect(routePoints.nth(0)).toHaveText(originalPoints[1]);
+  await expect(routePoints.nth(1)).toHaveText(originalPoints[0]);
   await page.getByLabel("Departure date & time").fill("2026-10-20T21:30");
   await page.getByLabel("Time zone").selectOption("utc");
   await page.getByLabel("Average speed").fill("4.5");
@@ -57,9 +62,14 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
   expect(submitted.path.type).toBe("LineString");
   expect(submitted.path.coordinates).toHaveLength(2);
   expect(submitted.path.coordinates.every((point) => Array.isArray(point) && point.length === 2)).toBe(true);
+  for (const [index, label] of [originalPoints[1], originalPoints[0]].entries()) {
+    const [latitude, longitude] = label.split(", ").map(Number);
+    expect(submitted.path.coordinates[index][0]).toBeCloseTo(longitude, 4);
+    expect(submitted.path.coordinates[index][1]).toBeCloseTo(latitude, 4);
+  }
   expect(submitted.departureTime).toBe("2026-10-20T21:30:00Z");
   expect(submitted.averageSpeedKmh).toBe(4.5);
-  expect(submitted.sampleCount).toBe(25);
+  expect(submitted.sampleCount).toBe(101);
   await expect(page.locator(".route-length strong")).toContainText("km");
 
   await page.getByRole("button", { name: "Switch to light theme" }).click();
@@ -71,6 +81,7 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
 test("imports GPX routes, reports their length, and saves and reloads GeoJSON", async ({ page }, testInfo) => {
   await mockTiles(page);
   await page.goto("/");
+  await expect(page.getByLabel("Import route file")).toBeVisible();
   await page.locator("#route-file").setInputFiles({
     name: "test-route.gpx",
     mimeType: "application/gpx+xml",
@@ -152,10 +163,13 @@ test("layout fits phone, tablet, and desktop widths without horizontal overflow"
 test("keyboard users can add a route point at the map center", async ({ page }) => {
   await mockTiles(page);
   await page.goto("/");
+  const reverseButton = page.getByRole("button", { name: "Reverse route direction" });
+  await expect(reverseButton).toBeDisabled();
   const map = page.locator("#route-map");
   await map.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem")).toHaveCount(1);
+  await expect(reverseButton).toBeDisabled();
 });
 
 test("starts the route at the browser's current position when available", async ({ page, context }) => {

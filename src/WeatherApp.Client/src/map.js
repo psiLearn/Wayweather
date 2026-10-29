@@ -3,6 +3,22 @@ import L from "leaflet";
 let map;
 let routeLayer;
 let pointAdded;
+let previousRouteCoordinates = [];
+let viewportPositioned = false;
+let currentPositionMarker;
+
+function showCurrentPosition(latitude, longitude) {
+  if (currentPositionMarker) currentPositionMarker.remove();
+  currentPositionMarker = L.circleMarker([latitude, longitude], {
+    radius: 8,
+    color: "#ffffff",
+    weight: 3,
+    fillColor: "#1688ff",
+    fillOpacity: 1,
+    bubblingMouseEvents: false
+  }).addTo(map);
+  currentPositionMarker.bindTooltip("Your current position");
+}
 
 export function mountMap(onPointAdded) {
   pointAdded = onPointAdded;
@@ -24,6 +40,10 @@ export function mountMap(onPointAdded) {
   }).addTo(map);
   map.on("click", (event) => pointAdded(event.latlng.lat, event.latlng.lng));
   routeLayer = L.layerGroup().addTo(map);
+  previousRouteCoordinates = [];
+  viewportPositioned = false;
+  map.on("dragend zoomend", () => { viewportPositioned = true; });
+  map.on("moveend", () => { viewportPositioned = true; });
   const refreshMapSize = () => window.setTimeout(() => map.invalidateSize(), 100);
   document.addEventListener("fullscreenchange", refreshMapSize);
   window.addEventListener("wayweatherfullscreenchange", refreshMapSize);
@@ -32,6 +52,7 @@ export function mountMap(onPointAdded) {
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         if (!map || !routeLayer || routeLayer.getLayers().length > 0) return;
+        showCurrentPosition(coords.latitude, coords.longitude);
         map.setView([coords.latitude, coords.longitude], 13);
         onPointAdded(coords.latitude, coords.longitude);
       },
@@ -44,9 +65,16 @@ export function mountMap(onPointAdded) {
 export function updateRoute(coordinates) {
   if (!map || !routeLayer) return;
   routeLayer.clearLayers();
-  if (coordinates.length === 0) return;
+  if (coordinates.length === 0) {
+    previousRouteCoordinates = [];
+    viewportPositioned = false;
+    map.setView([52.52, 13.405], 12);
+    return;
+  }
 
   const points = coordinates.map(([longitude, latitude]) => [latitude, longitude]);
+  const sameRoute = previousRouteCoordinates.length === coordinates.length
+    && previousRouteCoordinates.every((point, index) => point[0] === coordinates[index][0] && point[1] === coordinates[index][1]);
   L.polyline(points, { color: "#167d73", weight: 4, opacity: 0.9 }).addTo(routeLayer);
   points.forEach(([latitude, longitude], index) => {
     const icon = L.divIcon({
@@ -57,7 +85,36 @@ export function updateRoute(coordinates) {
     });
     L.marker([latitude, longitude], { icon, keyboard: true, title: "Route point " + (index + 1) }).addTo(routeLayer);
   });
-  if (points.length > 1) map.fitBounds(points, { padding: [32, 32], maxZoom: 15 });
+  // Keep the current viewport while editing a route. Center a newly loaded route
+  // once; subsequent edits must not undo the user's pan or zoom.
+  if (points.length > 1 && !sameRoute && previousRouteCoordinates.length === 0 && !viewportPositioned) {
+    map.fitBounds(points, { padding: [32, 32], maxZoom: 15 });
+  }
+  previousRouteCoordinates = coordinates.map((point) => Array.from(point));
+}
+
+export function locateMap() {
+  if (!navigator.geolocation) return Promise.reject(new Error("This browser does not provide location access."));
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (!map) {
+          reject(new Error("The map is not ready yet."));
+          return;
+        }
+        showCurrentPosition(coords.latitude, coords.longitude);
+        map.setView([coords.latitude, coords.longitude], 13);
+        resolve();
+      },
+      (error) => {
+        const message = error.code === error.PERMISSION_DENIED
+          ? "Location permission is blocked by your browser. Allow it in this site's settings (click the location or lock icon), then press My location again."
+          : "Your current position is unavailable. Try again or check your device location settings.";
+        reject(new Error(message));
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+    );
+  });
 }
 
 export function importRouteFile(input) {

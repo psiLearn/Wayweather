@@ -181,9 +181,9 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
     let profile = [
         { Altitude = 0.0<m>; PressureHpa = None; TemperatureC = None; RelativeHumidityPercent = None; WindSpeed = None
           WindDirectionDegrees = None; CloudCoverPercent = None }
-        { Altitude = 500.0<m>; PressureHpa = Some 954.0; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 70.0; WindSpeed = Some 4.0<m/s>
+        { Altitude = 500.0<m>; PressureHpa = Some 954.0; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 90.0; WindSpeed = Some 4.0<m/s>
           WindDirectionDegrees = Some 180.0; CloudCoverPercent = Some 50.0 }
-        { Altitude = 1000.0<m>; PressureHpa = Some 900.0; TemperatureC = Some -5.0; RelativeHumidityPercent = None; WindSpeed = None
+        { Altitude = 1000.0<m>; PressureHpa = Some 900.0; TemperatureC = Some -5.0; RelativeHumidityPercent = Some 10.0; WindSpeed = None
           WindDirectionDegrees = None; CloudCoverPercent = None }
     ]
     let svg = Meteogram.render (forecast [
@@ -191,8 +191,29 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
         { sample 1 with VerticalProfile = Some profile }
     ])
     let document = XDocument.Parse svg
-    let rectangles = descendants "rect" document
-    Assert.Contains(rectangles, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "verticalHumidity"))
+    Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "humidityContour"))
+    let humidityContours =
+        descendants "line" document
+        |> Array.filter (fun node ->
+            match node.Attribute(XName.Get "data-series") with
+            | null -> false
+            | attribute -> attribute.Value = "humidityContour")
+        |> Array.map (fun node -> node.Attribute(XName.Get "data-value").Value, node.Attribute(XName.Get "stroke").Value)
+        |> Map.ofArray
+    Assert.Equal("#66C6F0", humidityContours["20"])
+    Assert.Equal("#CCECFA", humidityContours["40"])
+    Assert.Equal("#D8D8D8", humidityContours["60"])
+    Assert.Equal("#8C8C8C", humidityContours["80"])
+    let humidityCells =
+        descendants "rect" document
+        |> Array.filter (fun node ->
+            node.Attribute(XName.Get "data-series")
+            |> Option.ofObj
+            |> Option.exists (fun value -> value.Value = "verticalHumidity"))
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "90" && node.Attribute(XName.Get "fill").Value = "#666666")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "10" && node.Attribute(XName.Get "fill").Value = "#33B3EB")
+    Assert.Contains(descendants "linearGradient" document, fun node -> node.Attribute(XName.Get "id").Value = "humidity-gradient")
+    Assert.Contains(descendants "rect" document, fun node -> node.Attribute(XName.Get "data-legend") |> Option.ofObj |> Option.exists (fun value -> value.Value = "humidity"))
     Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "temperatureContour"))
     Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "heightContour"))
     Assert.Contains(descendants "polygon" document, fun node -> node.Attribute(XName.Get "data-series").Value = "terrainMask")
@@ -206,3 +227,4 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
             |> Option.exists (fun value -> value.Value = pressure))
         |> fun node -> Double.Parse(node.Attribute(XName.Get "y").Value, Globalization.CultureInfo.InvariantCulture)
     Assert.True(tickY "1000" > tickY "300", "Pressure must decrease as the vertical position rises.")
+    Assert.Equal(tickY "1000" - tickY "850", tickY "850" - tickY "700", 6)
