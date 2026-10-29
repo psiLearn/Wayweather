@@ -62,6 +62,7 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
     route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart }));
 
   await page.goto("/");
+  await expect(page.getByRole("checkbox", { name: /Include atmospheric profile/ })).toBeChecked();
   await addTwoRoutePoints(page);
   const routePoints = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
   const originalPoints = await routePoints.allInnerTexts();
@@ -95,7 +96,8 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
   }
   expect(submitted.departureTime).toBe("2026-10-20T21:30:00Z");
   expect(submitted.averageSpeedKmh).toBe(4.5);
-  expect(submitted.sampleCount).toBe(101);
+  expect(submitted.includeVerticalProfile).toBe(true);
+  expect(submitted.sampleCount).toBe(91);
   await expect(page.locator(".route-length strong")).toContainText("km");
 
   await page.getByRole("button", { name: "Switch to light theme" }).click();

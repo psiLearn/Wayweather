@@ -164,6 +164,7 @@ module Contracts =
 
     let private qualityFlag = function
         | QualityFlag.MissingElevation -> "missingElevation"
+        | QualityFlag.InterpolatedElevation -> "interpolatedElevation"
         | QualityFlag.MissingWeather -> "missingWeather"
         | QualityFlag.BelowTerrain -> "belowTerrain"
         | QualityFlag.OutsideVerticalCoverage -> "outsideVerticalCoverage"

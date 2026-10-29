@@ -443,7 +443,7 @@ module Meteogram =
             let polygonPoints = String.concat " " (coordinates @ baseline)
             [element "polygon" [attr "points" polygonPoints; attr "fill" "#b8a58a"; attr "fill-opacity" "0.78"; attr "data-series" "terrainMask"] []]
 
-    let private verticalPanel (samples: ForecastSample array) =
+    let private verticalPanel (samples: ForecastSample array) (hasProfileData: bool) =
         let top = panelY surfacePanelCount
         let bottom = top + verticalPanelHeight
         let temperatures =
@@ -474,7 +474,10 @@ module Meteogram =
           label (plotRight - 145.0) (top + 31.0) "0" "#39495c" 9.0 [attr "text-anchor" "start"]
           label (plotRight - 85.0) (top + 31.0) "50" "#39495c" 9.0 [attr "text-anchor" "middle"]
           label (plotRight - 25.0) (top + 31.0) "100" "#39495c" 9.0 [attr "text-anchor" "end"]
-          label (plotLeft + 8.0) (top + 18.0) "Temp isotherms (°C) · height contours (m)" "#39495c" 10.0 [] ]
+          label (plotLeft + 8.0) (top + 18.0) "Temp isotherms (°C) · height contours (m)" "#39495c" 10.0 []
+          if not hasProfileData then
+              label ((plotLeft + plotRight) / 2.0) (top + verticalPanelHeight / 2.0) "Atmospheric profile data unavailable" "#718096" 14.0
+                  [attr "text-anchor" "middle"; attr "data-series" "vertical-profile-unavailable"] ]
     let private averageSpeed forecast =
         let seconds = float forecast.Duration
         if seconds <= 0.0 then "unavailable"
@@ -491,6 +494,7 @@ module Meteogram =
         HeaderDetail: string
         AxisLabelKind: string
         FormatAxisLabel: ForecastSample -> string
+        IncludeAtmosphere: bool
         ArrivalUtc: DateTimeOffset option
         ArrivalWindow: ChartWindow option
     }
@@ -506,6 +510,7 @@ module Meteogram =
             let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
             let time = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
             $"{time}Z / {formatted (float sample.RouteSample.Distance)} km"
+        IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
         ArrivalUtc = None
         ArrivalWindow = None
     }
@@ -519,6 +524,7 @@ module Meteogram =
             $"Window: {start}–{finish} UTC"
         AxisLabelKind = "forecast-time"
         FormatAxisLabel = fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
+        IncludeAtmosphere = false
         ArrivalUtc = arrivalUtc
         ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
     }
@@ -540,14 +546,13 @@ module Meteogram =
 
     let private svgRoot (forecast: Forecast) (samples: ForecastSample array) (options: ChartOptions) =
         let ticks = timeTicks samples options.FormatAxisLabel
-        let verticalAvailable =
-            samples |> Array.exists (fun sample ->
-                sample.VerticalProfile |> Option.exists (List.exists (fun level -> level.TemperatureC.IsSome)))
+        let verticalDataAvailable = samples |> Array.exists (fun sample -> sample.VerticalProfile.IsSome)
+        let verticalRequested = options.IncludeAtmosphere || verticalDataAvailable
         let panels =
             [temperaturePanel samples; precipitationPanel samples; windPanel samples; elevationPanel samples]
-            @ (if verticalAvailable then [verticalPanel samples] else [])
+            @ (if verticalRequested then [verticalPanel samples verticalDataAvailable] else [])
         let finalPanelBottom =
-            if verticalAvailable then panelY surfacePanelCount + verticalPanelHeight
+            if verticalRequested then panelY surfacePanelCount + verticalPanelHeight
             else panelY (surfacePanelCount - 1) + panelHeight
         let tickLabels =
             ticks
@@ -565,7 +570,7 @@ module Meteogram =
             |> List.distinct
             |> String.concat "; "
         let footerY = finalPanelBottom + 58.0
-        let footerSpacing = if verticalAvailable then 18.0 else 0.0
+        let footerSpacing = if verticalRequested then 18.0 else 0.0
         let height = footerY + 72.0 + footerSpacing
         let content =
             [ box (element "title" [attr "id" "meteogram-title"] [text options.Title])
@@ -588,7 +593,7 @@ module Meteogram =
               yield! (tickLabels |> List.map box)
               yield! (arrivalElements options |> List.map box)
               box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])
-              if verticalAvailable then
+              if verticalRequested then
                   box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
               box (label plotLeft (footerY + 18.0 + footerSpacing) $"Attribution: {attribution}" "#39495c" 12.0 [])
               box (label plotLeft (footerY + 38.0 + footerSpacing) "Each point represents weather at the estimated arrival time for that route position." "#526174" 11.0 []) ]

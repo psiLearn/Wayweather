@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "start": "dotnet fable watch src --run vite --host localhost",
+    "start": "dotnet fable watch src --run vite",
     "build": "dotnet fable src && vite build",
     "test": "node --test tests/*.test.js",
     "test:e2e": "playwright test"

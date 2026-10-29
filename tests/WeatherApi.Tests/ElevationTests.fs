@@ -36,6 +36,11 @@ let private sample index : TimedSample = {
     ArrivalUtc = DateTimeOffset(2026, 10, 26, 8, 0, 0, TimeSpan.Zero).AddMinutes(float index)
     TerrainElevation = None
 }
+let private expectedElevationIndices sampleCount =
+    if sampleCount <= 100 then [ 0 .. sampleCount - 1 ]
+    else
+        [ 0 .. 99 ]
+        |> List.map (fun index -> int (Math.Round(float index * float (sampleCount - 1) / 99.0)))
 let private provider client options = OpenMeteoElevationProvider(client, Options.Create options) :> IElevationProvider
 let private unwrap = function Ok value -> value | Error issue -> failwithf "Unexpected error: %A" issue
 
@@ -43,24 +48,26 @@ let private unwrap = function Ok value -> value | Error issue -> failwithf "Unex
 [<InlineData(0, 0)>]
 [<InlineData(1, 1)>]
 [<InlineData(100, 1)>]
-[<InlineData(101, 2)>]
+[<InlineData(101, 1)>]
+[<InlineData(200, 1)>]
 let ``batches preserve all samples in original order`` count expectedCalls = task {
-    let mutable calls, offset = 0, 0
+    let mutable calls = 0
     use handler = new FakeHandler(fun request token -> task {
         Assert.True(token.CanBeCanceled)
         let query = request.RequestUri.Query.TrimStart('?').Split('&')
         let latitudes = query |> Array.find (fun part -> part.StartsWith("latitude="))
         let length = latitudes.Substring(9).Split(',').Length
         Assert.InRange(length, 1, 100)
+        let requestedIndices = expectedElevationIndices count |> List.toArray
+        Assert.Equal(requestedIndices.Length, length)
         let readCoordinates key =
             let entry = query |> Array.find (fun part -> part.StartsWith(key + "="))
             Uri.UnescapeDataString(entry.Substring(key.Length + 1)).Split(',')
             |> Array.map (fun value -> Double.Parse(value, CultureInfo.InvariantCulture))
-        let expected = [| for i in offset .. offset + length - 1 -> (sample i).Position |]
+        let expected = requestedIndices |> Array.map (fun index -> (sample index).Position)
         Assert.Equal<float array>(expected |> Array.map _.Latitude, readCoordinates "latitude")
         Assert.Equal<float array>(expected |> Array.map _.Longitude, readCoordinates "longitude")
-        let values = [offset .. offset + length - 1] |> List.map string |> String.concat ","
-        offset <- offset + length
+        let values = requestedIndices |> Array.map string |> String.concat ","
         calls <- calls + 1
         return response ($"{{\"elevation\":[{values}]}}")
     })
@@ -73,7 +80,8 @@ let ``batches preserve all samples in original order`` count expectedCalls = tas
     for index, item in List.indexed enriched do
         Assert.Equal<TimedSample>({ input[index] with TerrainElevation = Some(float index * 1.0<m>) }, item.Sample)
         Assert.Equal("EGM2008", item.Provenance.VerticalReference)
-        Assert.Empty(item.QualityFlags)
+        if expectedElevationIndices count |> List.contains index then Assert.Empty(item.QualityFlags)
+        else Assert.Equal<QualityFlag list>([InterpolatedElevation], item.QualityFlags)
 }
 
 [<Fact>]
@@ -103,6 +111,19 @@ let ``malformed provider data returns a typed error`` body = task {
     use client = new HttpClient(handler)
     let! result = (provider client (WeatherApiOptions())).Enrich([sample 0], CancellationToken.None)
     match result with Error(ProviderUnavailable _) -> () | _ -> failwith "Expected provider failure"
+}
+
+[<Fact>]
+let ``elevation rate limiting returns actionable provider error`` () = task {
+    use handler = new FakeHandler(fun _ _ -> Task.FromResult(new HttpResponseMessage(enum<HttpStatusCode> 429)))
+    use client = new HttpClient(handler)
+    let options = WeatherApiOptions(MaxRetryAttempts = 0)
+    let! result = (provider client options).Enrich([sample 0], CancellationToken.None)
+    match result with
+    | Error(ProviderUnavailable detail) ->
+        Assert.Contains("rate limiting", detail)
+        Assert.Contains("retry", detail)
+    | _ -> failwith "Expected an actionable provider rate-limit error"
 }
 
 [<Fact>]

@@ -8,7 +8,7 @@ open Browser.Types
 open Feliz
 open WeatherApp.Client
 
-let private forecastSampleCount = 101
+let private forecastSampleCount = 91
 
 type ForecastResult = {
     Id: string
@@ -109,7 +109,7 @@ let private initialModel () =
         LocalOffsetMinutes = BrowserInterop.localUtcOffsetMinutes departure
         TimeZoneName = BrowserInterop.timeZoneName ()
         Speed = "5"
-        IncludeVerticalProfile = false
+        IncludeVerticalProfile = true
         State = Editing
         Theme = BrowserInterop.initializeTheme ()
         MapNotice = None

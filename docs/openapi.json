@@ -211,7 +211,7 @@
           "arrivalUtc": { "type": "string", "format": "date-time" },
           "surface": { "$ref": "#/components/schemas/SurfaceWeather" },
           "verticalProfile": { "oneOf": [{ "type": "array", "items": { "$ref": "#/components/schemas/VerticalLevel" } }, { "type": "null" }], "description": "Null when not requested or unavailable; otherwise values on the 0–12000 m, 500 m grid." },
-          "qualityFlags": { "type": "array", "items": { "type": "string", "enum": ["missingElevation", "missingWeather", "belowTerrain", "outsideVerticalCoverage", "approximateHeightReference", "verticalProfileUnavailable"] } }
+          "qualityFlags": { "type": "array", "items": { "type": "string", "enum": ["missingElevation", "interpolatedElevation", "missingWeather", "belowTerrain", "outsideVerticalCoverage", "approximateHeightReference", "verticalProfileUnavailable"] } }
         },
         "additionalProperties": false
       },

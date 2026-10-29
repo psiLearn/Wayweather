@@ -16,7 +16,7 @@ module Domain =
         IncludeVerticalProfile: bool
         SampleCount: int option
     }
-    type QualityFlag = MissingElevation | MissingWeather | BelowTerrain | OutsideVerticalCoverage | ApproximateHeightReference | VerticalProfileUnavailable
+    type QualityFlag = MissingElevation | InterpolatedElevation | MissingWeather | BelowTerrain | OutsideVerticalCoverage | ApproximateHeightReference | VerticalProfileUnavailable
     type TimedSample = {
         Position: Position
         Distance: float<km>

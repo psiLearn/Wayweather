@@ -220,6 +220,18 @@ let ``renderer handles a one point route without invalid coordinates`` () =
     Assert.DoesNotContain("Infinity", svg)
 
 [<Fact>]
+let ``renderer includes requested atmosphere panel when provider data is unavailable`` () =
+    let value = forecast [sample 0; sample 1]
+    let value = {
+        value with
+            Metadata = { value.Metadata with VerticalProfileHeightReference = Some Vertical.heightReference }
+    }
+    let document = Meteogram.render value |> XDocument.Parse
+    Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmosphere")
+    Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmospheric profile data unavailable")
+    Assert.Contains(descendants "text" document, fun node -> node.Value.StartsWith("Atmospheric height reference:"))
+
+[<Fact>]
 let ``renderer draws humidity, temperature and height against pressure`` () =
     let profile = [
         { Altitude = 0.0<m>; PressureHpa = None; TemperatureC = None; RelativeHumidityPercent = None; WindSpeed = None
