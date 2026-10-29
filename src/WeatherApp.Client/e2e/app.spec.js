@@ -31,6 +31,22 @@ async function addTwoRoutePoints(page) {
   await expect(page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem")).toHaveCount(2);
 }
 
+async function routeMarkersInsideMap(page) {
+  const map = await page.locator("#route-map").boundingBox();
+  const markers = await page.locator("#route-map .leaflet-marker-icon").evaluateAll((elements) =>
+    elements.map((element) => {
+      const bounds = element.getBoundingClientRect();
+      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom };
+    }));
+  return markers.length >= 2 && markers.every((marker) =>
+    marker.left >= map.x && marker.right <= map.x + map.width &&
+    marker.top >= map.y && marker.bottom <= map.y + map.height);
+}
+
+async function expectRouteMarkersInsideMap(page) {
+  await expect.poll(() => routeMarkersInsideMap(page)).toBe(true);
+}
+
 test("draws a route, submits it and displays its meteogram in both themes", async ({ page }) => {
   let submitted;
   await mockTiles(page);
@@ -88,11 +104,24 @@ test("imports GPX routes, reports their length, and saves and reloads GeoJSON", 
   await page.locator("#route-file").setInputFiles({
     name: "test-route.gpx",
     mimeType: "application/gpx+xml",
-    buffer: Buffer.from(`<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="52.52" lon="13.405"/><trkpt lat="52.53" lon="13.415"/></trkseg></trk></gpx>`)
+    buffer: Buffer.from(`<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="40.7128" lon="-74.0060"/><trkpt lat="40.7228" lon="-73.9960"/></trkseg></trk></gpx>`)
   });
   const points = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
   await expect(points).toHaveCount(2);
   await expect(page.locator(".route-length strong")).toContainText("km");
+  await expectRouteMarkersInsideMap(page);
+
+  const mapBounds = await page.locator("#route-map").boundingBox();
+  await page.mouse.move(mapBounds.x + mapBounds.width / 2, mapBounds.y + mapBounds.height / 2);
+  await page.mouse.wheel(0, -900);
+  await page.mouse.move(mapBounds.x + mapBounds.width / 2, mapBounds.y + mapBounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mapBounds.x + mapBounds.width / 2 + 260, mapBounds.y + mapBounds.height / 2 + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect(points).toHaveCount(2);
+  await expect.poll(() => routeMarkersInsideMap(page)).toBe(false);
+  await page.getByRole("button", { name: "Fit route on map" }).click();
+  await expectRouteMarkersInsideMap(page);
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save" }).click();
@@ -103,7 +132,8 @@ test("imports GPX routes, reports their length, and saves and reloads GeoJSON", 
   await page.getByRole("button", { name: "Clear" }).click();
   await page.locator("#route-file").setInputFiles(savedRoutePath);
   await expect(points).toHaveCount(2);
-  await expect(points.nth(0)).toContainText("52.52000, 13.40500");
+  await expect(points.nth(0)).toContainText("40.71280, -74.00600");
+  await expectRouteMarkersInsideMap(page);
 });
 
 test("imports a GeoJSON LineString", async ({ page }) => {
@@ -160,6 +190,10 @@ test("layout fits phone, tablet, and desktop widths without horizontal overflow"
       content: document.documentElement.scrollWidth
     }));
     expect(dimensions.content, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport);
+    if (width === 375) {
+      await expect(page.locator(".map-action-symbol").first()).toHaveCSS("display", "flex");
+      await expect(page.getByRole("button", { name: "Fit route on map" })).toHaveAccessibleName("Fit route on map");
+    }
   }
 });
 
@@ -250,8 +284,11 @@ test("map controls stay aligned and above the map after zooming and dragging", a
   expect(new Set(controlStyles.map((style) => style.background)).size).toBe(1);
   expect(new Set(controlStyles.map((style) => style.border)).size).toBe(1);
 
+  const viewportBeforeClear = await page.locator("#route-map .leaflet-map-pane").getAttribute("style");
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem")).toHaveCount(0);
+  await expect(page.locator("#route-map .route-marker")).toHaveCount(0);
+  await expect(page.locator("#route-map .leaflet-map-pane")).toHaveAttribute("style", viewportBeforeClear);
 });
 
 test("locks route and form edits while a forecast request is in flight", async ({ page }) => {

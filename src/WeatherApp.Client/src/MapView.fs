@@ -22,6 +22,7 @@ type private LeafletMap =
     abstract on: string * (obj -> unit) -> LeafletMap
     abstract invalidateSize: unit -> LeafletMap
     abstract fitBounds: ResizeArray<ResizeArray<float>> * obj -> LeafletMap
+    abstract stop: unit -> LeafletMap
 
 [<AllowNullLiteral>]
 type private LeafletLayer =
@@ -155,16 +156,22 @@ let mountMap onRoutePointAdded =
         setTimeout (fun () -> map.invalidateSize() |> ignore) 0
         requestInitialPosition ()
 
+let private leafletPoints (coordinates: float array array) =
+    coordinates |> Array.map (fun point -> ResizeArray [ point[1]; point[0] ]) |> ResizeArray
+
+let fitRoute (coordinates: float array array) =
+    if not (isNull (box map)) && coordinates.Length > 1 then
+        map.stop () |> ignore
+        map.fitBounds(leafletPoints coordinates, createObj [ "padding" ==> ResizeArray [ 32; 32 ]; "maxZoom" ==> 15 ]) |> ignore
+
 let updateRoute (coordinates: float array array) =
     if not (isNull (box map)) then
         routeLayer.clearLayers ()
 
         if coordinates.Length = 0 then
             previousRouteCoordinates <- [||]
-            viewportPositioned <- false
-            map.setView(ResizeArray [ 52.52; 13.405 ], 12) |> ignore
         else
-            let points = coordinates |> Array.map (fun point -> ResizeArray [ point[1]; point[0] ]) |> ResizeArray
+            let points = leafletPoints coordinates
             let sameRoute =
                 previousRouteCoordinates.Length = coordinates.Length
                 && Array.forall2 (=) previousRouteCoordinates coordinates
@@ -187,7 +194,7 @@ let updateRoute (coordinates: float array array) =
 
             // Fit an imported or newly completed route once; later edits preserve the user's map view.
             if points.Count > 1 && not sameRoute && previousRouteCoordinates.Length = 0 && not viewportPositioned then
-                map.fitBounds(points, createObj [ "padding" ==> ResizeArray [ 32; 32 ]; "maxZoom" ==> 15 ]) |> ignore
+                fitRoute coordinates
 
             previousRouteCoordinates <- coordinates |> Array.map Array.copy
 

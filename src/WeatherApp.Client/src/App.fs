@@ -35,6 +35,7 @@ type Model = {
     State: ForecastState
     Theme: string
     MapNotice: string option
+    FitRouteVersion: int
 }
 
 type Msg =
@@ -110,6 +111,7 @@ let private initialModel () =
         State = Editing
         Theme = BrowserInterop.initializeTheme ()
         MapNotice = None
+        FitRouteVersion = 0
     }, Cmd.none
 
 let update message model =
@@ -125,7 +127,8 @@ let update message model =
             | _ -> "dark"
         BrowserInterop.setTheme theme
         { model with Theme = theme }, Cmd.none
-    | RouteImported positions -> { model with Positions = positions; State = Editing; MapNotice = None }, Cmd.none
+    | RouteImported positions ->
+        { model with Positions = positions; State = Editing; MapNotice = None; FitRouteVersion = model.FitRouteVersion + 1 }, Cmd.none
     | RouteImportFailed message -> { model with State = Failed message }, Cmd.none
     | ImportRouteFile input ->
         let command =
@@ -210,12 +213,16 @@ let private validationErrors (model: Model) =
     Planner.validateRoute model.Positions @ speedErrors @ departureErrors
 
 [<ReactComponent>]
-let private RouteMap (positions: Position list) (isSubmitting: bool) (dispatch: Msg -> unit) =
+let private RouteMap (positions: Position list) (isSubmitting: bool) (fitRouteVersion: int) (dispatch: Msg -> unit) =
     React.useEffectOnce(fun () ->
         MapView.mountMap(fun latitude longitude -> dispatch (AddPoint { Latitude = latitude; Longitude = longitude })))
     React.useEffect(
         (fun () -> MapView.updateRoute (Planner.geoJsonCoordinates positions)),
         [| box positions |]
+    )
+    React.useEffect(
+        (fun () -> MapView.fitRoute (Planner.geoJsonCoordinates positions)),
+        [| box fitRouteVersion |]
     )
     Html.div [
         prop.id "route-map"
@@ -330,13 +337,22 @@ let private view (model: Model) dispatch =
                                             prop.ariaLabel "Center map on my current position"
                                             prop.disabled isSubmitting
                                             prop.onClick (fun _ -> dispatch LocateMe)
-                                            prop.children [Html.span [prop.className "location-symbol"; prop.ariaHidden true; prop.text "◎"]; Html.text " My location"]
+                                            prop.children [
+                                                Html.span [prop.className "map-action-symbol location-symbol"; prop.ariaHidden true; prop.text "◎"]
+                                                Html.span [prop.className "map-action-label"; prop.text "My location"]
+                                            ]
                                         ]
                                         Html.label [
                                             prop.className "route-import-label"
                                             prop.htmlFor "route-file"
                                             prop.children [
-                                                Html.span [ prop.className "text-button map-action"; prop.text "Import" ]
+                                                Html.span [
+                                                    prop.className "text-button map-action"
+                                                    prop.children [
+                                                        Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "⇧"]
+                                                        Html.span [prop.className "map-action-label"; prop.text "Import"]
+                                                    ]
+                                                ]
                                                 Html.input [
                                                     prop.id "route-file"
                                                     prop.type' "file"
@@ -348,14 +364,15 @@ let private view (model: Model) dispatch =
                                                 ]
                                             ]
                                         ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch SaveRoute); prop.text "Save" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.text "Undo" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.ariaLabel "Reverse route direction"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch ReverseRoute); prop.text "Reverse" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button map-action danger-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button map-action fullscreen-button"; prop.ariaLabel "Toggle map fullscreen"; prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "map-card" |> ignore); prop.text "⛶ Map" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.ariaLabel "Save"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch SaveRoute); prop.children [Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "↓"]; Html.span [prop.className "map-action-label"; prop.text "Save"]] ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.ariaLabel "Undo"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.children [Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "↶"]; Html.span [prop.className "map-action-label"; prop.text "Undo"]] ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.ariaLabel "Reverse route direction"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch ReverseRoute); prop.children [Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "⇄"]; Html.span [prop.className "map-action-label"; prop.text "Reverse"]] ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.ariaLabel "Fit route on map"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> MapView.fitRoute (Planner.geoJsonCoordinates model.Positions)); prop.children [Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "⤢"]; Html.span [prop.className "map-action-label"; prop.text "Fit route"]] ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action danger-button"; prop.ariaLabel "Clear"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.children [Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "×"]; Html.span [prop.className "map-action-label"; prop.text "Clear"]] ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action fullscreen-button"; prop.ariaLabel "Toggle map fullscreen"; prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "map-card" |> ignore); prop.children [Html.span [prop.className "map-action-symbol"; prop.ariaHidden true; prop.text "⛶"]; Html.span [prop.className "map-action-label"; prop.text "Map"]] ]
                                     ]
                                 ]
-                                RouteMap model.Positions isSubmitting dispatch
+                                RouteMap model.Positions isSubmitting model.FitRouteVersion dispatch
                                 if model.Positions.Length >= 2 then
                                     div "route-length" [
                                         span "route-length-label" "ROUTE LENGTH"

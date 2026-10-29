@@ -219,6 +219,13 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
     Assert.Contains(descendants "polygon" document, fun node -> node.Attribute(XName.Get "data-series").Value = "terrainMask")
     Assert.Contains(descendants "text" document, fun node -> node.Value = "Pressure (hPa)")
     Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmosphere")
+    let atmosphericPlot =
+        descendants "rect" document
+        |> Array.find (fun node ->
+            node.Attribute(XName.Get "stroke") |> Option.ofObj |> Option.exists (fun value -> value.Value = "#bbc6d4")
+            && node.Attribute(XName.Get "fill") |> Option.ofObj |> Option.exists (fun value -> value.Value = "#ffffff")
+            && node.Attribute(XName.Get "height").Value = "224")
+    Assert.Equal("224", atmosphericPlot.Attribute(XName.Get "height").Value)
     let tickY pressure =
         descendants "text" document
         |> Array.find (fun node ->

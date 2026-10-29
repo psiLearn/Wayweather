@@ -14,7 +14,7 @@ module Meteogram =
     let private panelGap = 22.0
     let private panelTop = 142.0
     let private surfacePanelCount = 4
-    let private verticalPanelHeight = 220.0
+    let private verticalPanelHeight = panelHeight * 2.0
 
     let private attribute (name: string) (value: string) = XAttribute(XName.Get name, value)
     let private element name attributes children =
