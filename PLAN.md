@@ -283,6 +283,7 @@ Recent client refinements:
 - [x] Start the local API and Fable/Vite client together with Docker Compose, with source-mounted client hot reload and documented local URLs.
 - [x] Start route planning at the browser's current position when location is available, and preserve the manual-map fallback when unavailable or denied.
 - [x] Plot the atmospheric cross-section with humidity contours, temperature and height contours, and pressure on a linear vertical axis.
+- [x] Implement Leaflet map setup, route rendering, and location interactions in the F# `MapView` module; keep file parsing and download handling in a small JavaScript adapter.
 
 ## References
 

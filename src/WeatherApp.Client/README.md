@@ -1,6 +1,6 @@
 # Wayweather client
 
-This Fable/Elmish browser app draws a supplied route on a Leaflet map, submits it to the Giraffe API, and displays the returned SVG meteogram.
+This F# Fable/Elmish browser app draws a supplied route with a Leaflet map view implemented in F#. A small JavaScript adapter handles GPX/GeoJSON file parsing and downloads. The client submits routes to the Giraffe API and displays the returned SVG meteogram.
 
 ## Run locally
 
@@ -27,7 +27,7 @@ Run `npm test` for client adapter tests, `npm run test:e2e` for deterministic Ch
 
 ## Route and theme behavior
 
-Click the map to add ordered route points, or focus the map and press Enter to add a point at its center. **My location** places a blue current-position marker and centers the map when browser location access is available. Reverse swaps the route's travel direction before forecasting. Undo removes the most recent point; Clear removes the complete route. The map shows the estimated route length. Save downloads a GeoJSON Feature; Import accepts GPX tracks/routes and GeoJSON LineStrings/Features (2–10,000 points). Forecast requests ask the API for exactly 101 evenly spaced samples including both endpoints, so the meteogram's time/distance axis stays consistent regardless of route length. The polyline uses the supplied geometry and is not snapped to a road or trail. Select a departure time, choose browser-local time or UTC, enter an average speed from 0.1 to 100 km/h, and optionally request the atmospheric profile. Route and forecast inputs are locked while a request is in progress.
+Click the map to add ordered route points, or focus the map and press Enter to add a point at its center. Scroll over the map to zoom in and out. **My location** places a blue current-position marker and centers the map when browser location access is available. Reverse swaps the route's travel direction before forecasting. Undo removes the most recent point; Clear removes the complete route. The map shows the estimated route length. Save downloads a GeoJSON Feature; Import accepts GPX tracks/routes and GeoJSON LineStrings/Features (2–10,000 points). Forecast requests ask the API for exactly 101 evenly spaced samples including both endpoints, so the meteogram's time/distance axis stays consistent regardless of route length. The polyline uses the supplied geometry and is not snapped to a road or trail. Select a departure time, choose browser-local time or UTC, enter an average speed from 0.1 to 100 km/h, and optionally request the atmospheric profile. Route and forecast inputs are locked while a request is in progress.
 
 When the atmospheric profile is included, the meteogram shades humidity cells along a sky-blue-to-white-to-dark-gray transition (0%, 50%, and 100%) and overlays 20%, 40%, 60%, and 80% contours against a linear pressure axis, alongside temperature isotherms and height contours.
 

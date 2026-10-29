@@ -60,15 +60,6 @@ type Msg =
     | LocationFailed of string
 
 module BrowserInterop =
-    [<Import("mountMap", "./map.js")>]
-    let mountMap (onPointAdded: float -> float -> unit) : unit = jsNative
-
-    [<Import("updateRoute", "./map.js")>]
-    let updateRoute (coordinates: float array array) : unit = jsNative
-
-    [<Import("locateMap", "./map.js")>]
-    let locateMap () : JS.Promise<unit> = jsNative
-
     [<Import("suggestedLocalDateTime", "./browser.js")>]
     let suggestedLocalDateTime () : string = jsNative
 
@@ -100,10 +91,10 @@ module BrowserInterop =
         (sampleCount: int)
         : JS.Promise<ForecastResult> = jsNative
 
-    [<Import("importRouteFile", "./map.js")>]
+    [<Import("importRouteFile", "./routeFiles.js")>]
     let importRouteFile (input: HTMLInputElement) : JS.Promise<float array array> = jsNative
 
-    [<Import("saveGeoJsonRoute", "./map.js")>]
+    [<Import("saveGeoJsonRoute", "./routeFiles.js")>]
     let saveGeoJsonRoute (coordinates: float array array) : unit = jsNative
 
 let private initialModel () =
@@ -149,11 +140,7 @@ let update message model =
         model, Cmd.none
     | LocateMe ->
         let command =
-            Cmd.OfPromise.either
-                (fun () -> BrowserInterop.locateMap ())
-                ()
-                (fun () -> LocationCentered)
-                (fun error -> LocationFailed error.Message)
+            Cmd.OfAsync.either MapView.locateMap () (fun () -> LocationCentered) (fun error -> LocationFailed error.Message)
         { model with MapNotice = Some "Finding your current position…" }, command
     | LocationCentered -> { model with MapNotice = Some "Map centered on your current position." }, Cmd.none
     | LocationFailed message -> { model with MapNotice = Some message }, Cmd.none
@@ -225,9 +212,9 @@ let private validationErrors (model: Model) =
 [<ReactComponent>]
 let private RouteMap (positions: Position list) (isSubmitting: bool) (dispatch: Msg -> unit) =
     React.useEffectOnce(fun () ->
-        BrowserInterop.mountMap(fun latitude longitude -> dispatch (AddPoint { Latitude = latitude; Longitude = longitude })))
+        MapView.mountMap(fun latitude longitude -> dispatch (AddPoint { Latitude = latitude; Longitude = longitude })))
     React.useEffect(
-        (fun () -> BrowserInterop.updateRoute (Planner.geoJsonCoordinates positions)),
+        (fun () -> MapView.updateRoute (Planner.geoJsonCoordinates positions)),
         [| box positions |]
     )
     Html.div [
@@ -339,26 +326,33 @@ let private view (model: Model) dispatch =
                                     div "map-actions" [
                                         Html.button [
                                             prop.type' "button"
-                                            prop.className "text-button location-button"
+                                            prop.className "text-button map-action location-button"
                                             prop.ariaLabel "Center map on my current position"
                                             prop.disabled isSubmitting
                                             prop.onClick (fun _ -> dispatch LocateMe)
                                             prop.children [Html.span [prop.className "location-symbol"; prop.ariaHidden true; prop.text "◎"]; Html.text " My location"]
                                         ]
-                                        Html.input [
-                                            prop.id "route-file"
-                                            prop.type' "file"
-                                            prop.accept ".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json"
-                                            prop.className "route-file-input"
-                                            prop.ariaLabel "Import route file"
-                                            prop.disabled isSubmitting
-                                            prop.custom("onChange", (fun (event: Browser.Types.Event) -> dispatch (ImportRouteFile (event.target :?> HTMLInputElement))))
+                                        Html.label [
+                                            prop.className "route-import-label"
+                                            prop.htmlFor "route-file"
+                                            prop.children [
+                                                Html.span [ prop.className "text-button map-action"; prop.text "Import" ]
+                                                Html.input [
+                                                    prop.id "route-file"
+                                                    prop.type' "file"
+                                                    prop.accept ".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json"
+                                                    prop.className "route-file-input"
+                                                    prop.ariaLabel "Import route file"
+                                                    prop.disabled isSubmitting
+                                                    prop.custom("onChange", (fun (event: Browser.Types.Event) -> dispatch (ImportRouteFile (event.target :?> HTMLInputElement))))
+                                                ]
+                                            ]
                                         ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch SaveRoute); prop.text "Save" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.text "Undo" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button"; prop.ariaLabel "Reverse route direction"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch ReverseRoute); prop.text "Reverse" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button danger-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
-                                        Html.button [ prop.type' "button"; prop.className "text-button fullscreen-button"; prop.ariaLabel "Toggle map fullscreen"; prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "map-card" |> ignore); prop.text "⛶ Map" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch SaveRoute); prop.text "Save" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch UndoPoint); prop.text "Undo" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action"; prop.ariaLabel "Reverse route direction"; prop.disabled (isSubmitting || model.Positions.Length < 2); prop.onClick (fun _ -> dispatch ReverseRoute); prop.text "Reverse" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action danger-button"; prop.disabled (isSubmitting || model.Positions.IsEmpty); prop.onClick (fun _ -> dispatch ClearRoute); prop.text "Clear" ]
+                                        Html.button [ prop.type' "button"; prop.className "text-button map-action fullscreen-button"; prop.ariaLabel "Toggle map fullscreen"; prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "map-card" |> ignore); prop.text "⛶ Map" ]
                                     ]
                                 ]
                                 RouteMap model.Positions isSubmitting dispatch

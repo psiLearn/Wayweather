@@ -82,9 +82,9 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 54px); line-height: 1.08; letter-spa
 .map-toolbar strong { font-size: 13px; }
 .map-toolbar > div > div > span { margin-top: 3px; color: var(--ink-faint); font-size: 11px; }
 .map-actions { display: flex; gap: 6px; }
-.route-file-input { width: 190px; max-width: 100%; min-width: 0; color: var(--ink-soft); font-size: 11px; }
-.route-file-input::file-selector-button { margin-right: 6px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink-soft); font: inherit; cursor: pointer; }
-.route-file-input::file-selector-button:hover { border-color: var(--accent); color: var(--accent-strong); }
+.route-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+.route-import-label { display: inline-flex; align-items: center; }
+.map-action { min-height: 34px; border-color: var(--line); background: var(--surface); white-space: nowrap; }
 .route-length { display: flex; align-items: baseline; gap: 10px; padding: 11px 19px; border-top: 1px solid var(--line); background: var(--surface-muted); }
 .route-length-label { color: var(--ink-faint); font-size: 9px; font-weight: 700; letter-spacing: .8px; }
 .route-length strong { color: var(--accent-strong); font-size: 14px; }
@@ -196,9 +196,10 @@ footer span:first-child { font-weight: 700; letter-spacing: 1px; }
 }
 @media (max-width: 420px) {
   .map-toolbar { align-items: flex-start; flex-direction: column; gap: 10px; }
-  .map-actions { width: 100%; justify-content: flex-end; }
-  .route-file-input { width: 100%; }
-  .text-button { padding: 8px 9px; }
+  .map-actions { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  .map-action { justify-content: center; padding: 8px 5px; }
+  .route-import-label { grid-column: span 2; }
+  .route-import-label .map-action { width: 100%; }
   .route-length { padding: 10px 12px; gap: 7px; flex-wrap: wrap; }
   .route-point-count { width: 100%; margin-left: 0; }
 }

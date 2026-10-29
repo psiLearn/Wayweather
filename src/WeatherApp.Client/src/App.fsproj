@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Planner.fs" />
+    <Compile Include="MapView.fs" />
     <Compile Include="App.fs" />
   </ItemGroup>
   <ItemGroup>

@@ -201,14 +201,17 @@ test("undo removes the most recently added route point", async ({ page }) => {
   await page.goto("/");
   await addTwoRoutePoints(page);
   const routePoints = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
+  const mapMarkers = page.locator("#route-map .route-marker");
   const firstPoint = await routePoints.nth(0).innerText();
   const lastPoint = await routePoints.nth(1).innerText();
   expect(lastPoint).not.toBe(firstPoint);
+  await expect(mapMarkers).toHaveCount(2);
 
   await page.getByRole("button", { name: "Undo" }).click();
 
   await expect(routePoints).toHaveCount(1);
   await expect(routePoints.nth(0)).toHaveText(firstPoint);
+  await expect(mapMarkers).toHaveCount(1);
 });
 
 test("locks route and form edits while a forecast request is in flight", async ({ page }) => {
