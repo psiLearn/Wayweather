@@ -169,7 +169,7 @@ let updateRoute (coordinates: float array array) =
                 previousRouteCoordinates.Length = coordinates.Length
                 && Array.forall2 (=) previousRouteCoordinates coordinates
 
-            leaflet.polyline(points, createObj [ "color" ==> "#167d73"; "weight" ==> 4; "opacity" ==> 0.9 ])
+            leaflet.polyline(points, createObj [ "className" ==> "route-path"; "weight" ==> 4; "opacity" ==> 0.9 ])
                 .addTo(routeLayer) |> ignore
 
             points

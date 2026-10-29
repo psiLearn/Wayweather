@@ -45,14 +45,17 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
   await addTwoRoutePoints(page);
   const routePoints = page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem");
   const originalPoints = await routePoints.allInnerTexts();
+  const routePath = page.locator("#route-map path.route-path");
   await page.getByRole("button", { name: "Reverse route direction" }).click();
   await expect(routePoints.nth(0)).toHaveText(originalPoints[1]);
   await expect(routePoints.nth(1)).toHaveText(originalPoints[0]);
   await page.getByLabel("Departure date & time").fill("2026-10-20T21:30");
   await page.getByLabel("Time zone").selectOption("utc");
   await page.getByLabel("Average speed").fill("4.5");
+  const lightRouteColor = await routePath.evaluate((path) => getComputedStyle(path).stroke);
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(() => routePath.evaluate((path) => getComputedStyle(path).stroke)).not.toBe(lightRouteColor);
   await page.getByRole("button", { name: /Get route forecast/ }).click();
 
   await expect(page.getByRole("heading", { name: "Weather along your route" })).toBeVisible();
@@ -214,6 +217,43 @@ test("undo removes the most recently added route point", async ({ page }) => {
   await expect(mapMarkers).toHaveCount(1);
 });
 
+test("map controls stay aligned and above the map after zooming and dragging", async ({ page }) => {
+  await mockTiles(page);
+  await page.goto("/");
+  await addTwoRoutePoints(page);
+
+  const mapBounds = await page.locator("#route-map").boundingBox();
+  const mapCenter = { x: mapBounds.x + mapBounds.width / 2, y: mapBounds.y + mapBounds.height / 2 };
+  for (let index = 0; index < 3; index += 1) {
+    await page.mouse.move(mapCenter.x, mapCenter.y);
+    await page.mouse.wheel(0, -600);
+  }
+  for (let index = 0; index < 3; index += 1) {
+    await page.mouse.move(mapCenter.x, mapCenter.y);
+    await page.mouse.wheel(0, 600);
+  }
+  await page.mouse.move(mapCenter.x, mapCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(mapCenter.x - 80, mapCenter.y + 50, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(page.locator(".map-toolbar")).toBeVisible();
+  await expect(page.locator(".route-length")).toBeVisible();
+  await expect(page.locator(".map-hint")).toBeVisible();
+  const controlStyles = await page.locator(".map-actions > button, .route-import-label .map-action").evaluateAll((controls) =>
+    controls.map((control) => ({
+      height: control.getBoundingClientRect().height,
+      background: getComputedStyle(control).backgroundColor,
+      border: getComputedStyle(control).borderColor
+    })));
+  expect(new Set(controlStyles.map((style) => style.height)).size).toBe(1);
+  expect(new Set(controlStyles.map((style) => style.background)).size).toBe(1);
+  expect(new Set(controlStyles.map((style) => style.border)).size).toBe(1);
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.getByRole("list", { name: "Route points in travel order" }).getByRole("listitem")).toHaveCount(0);
+});
+
 test("locks route and form edits while a forecast request is in flight", async ({ page }) => {
   let requestCount = 0;
   let finishRequest;
@@ -301,7 +341,7 @@ test("shows API validation errors accessibly and allows retry", async ({ page })
   await page.goto("/");
   await addTwoRoutePoints(page);
   await page.getByLabel("Average speed").fill("101");
-  await expect(page.getByRole("status")).toContainText("0.1 to 100 km/h");
+  await expect(page.locator(".validation-summary")).toContainText("0.1 to 100 km/h");
   await expect(page.getByRole("button", { name: /Get route forecast/ })).toBeDisabled();
   await page.getByLabel("Average speed").fill("5");
   await page.getByRole("button", { name: /Get route forecast/ }).click();
