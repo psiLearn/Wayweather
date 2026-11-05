@@ -202,12 +202,25 @@ module ForecastService =
                                 | Error issue -> return Error issue
                                 | Ok endpointForecasts ->
                                     cancellationToken.ThrowIfCancellationRequested()
-                                    if not request.IncludeVerticalProfile then
-                                        return buildForecast env options route enriched weather None false endpointForecasts.Start endpointForecasts.Destination
-                                    else
-                                        match! env.WeatherProvider.GetVertical(enriched |> List.map _.Sample, cancellationToken) with
-                                        | Error _ -> return buildForecast env options route enriched weather None true endpointForecasts.Start endpointForecasts.Destination
-                                        | Ok profiles ->
-                                            let aligned = verticalProviderAligned enriched profiles
-                                            return buildForecast env options route enriched weather (if aligned then Some profiles else None) true endpointForecasts.Start endpointForecasts.Destination
+                                    let fallbackSelected =
+                                        match env.WeatherProvider with
+                                        | :? Weather.IWeatherProviderSelection as selection -> selection.IsUsingEcmwfFallback
+                                        | _ -> false
+                                    let routeWeatherUsesFallback =
+                                        weather |> List.exists (fun series -> series.Metadata.Provider <> "ECMWF Open Data")
+                                    let! selectedWeather =
+                                        if fallbackSelected && routeWeatherUsesFallback then
+                                            env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken)
+                                        else Task.FromResult(Ok weather)
+                                    match selectedWeather with
+                                    | Error issue -> return Error issue
+                                    | Ok forecastWeather ->
+                                        if not request.IncludeVerticalProfile then
+                                            return buildForecast env options route enriched forecastWeather None false endpointForecasts.Start endpointForecasts.Destination
+                                        else
+                                            match! env.WeatherProvider.GetVertical(enriched |> List.map _.Sample, cancellationToken) with
+                                            | Error _ -> return buildForecast env options route enriched forecastWeather None true endpointForecasts.Start endpointForecasts.Destination
+                                            | Ok profiles ->
+                                                let aligned = verticalProviderAligned enriched profiles
+                                                return buildForecast env options route enriched forecastWeather (if aligned then Some profiles else None) true endpointForecasts.Start endpointForecasts.Destination
     }

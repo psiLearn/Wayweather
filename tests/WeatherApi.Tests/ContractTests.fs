@@ -119,6 +119,34 @@ let ``host binds configured limits`` () =
     }
 
 [<Fact>]
+let ``host selects ECMWF Open Data when configured`` () = task {
+    let app = WeatherApi.Program.createApp [| "--WeatherApi:WeatherService"; "EcmwfOpenData" |]
+    use lifetime = app :> IAsyncDisposable
+    let selected = app.Services.GetRequiredService<Weather.IWeatherProvider>()
+    Assert.IsType<EcmwfOpenData.EcmwfOpenDataWeatherProvider>(selected) |> ignore
+    return ()
+}
+
+[<Fact>]
+let ``Open-Meteo with request-scoped ECMWF failover is the default`` () = task {
+    let app = WeatherApi.Program.createApp [||]
+    use lifetime = app :> IAsyncDisposable
+    let selected = app.Services.GetRequiredService<Weather.IWeatherProvider>()
+    Assert.IsType<Weather.EcmwfFallbackWeatherProvider>(selected) |> ignore
+    Assert.True(app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value.EcmwfFallbackEnabled)
+    return ()
+}
+
+[<Fact>]
+let ``ECMWF failover can be disabled in configuration`` () = task {
+    let app = WeatherApi.Program.createApp [| "--WeatherApi:EcmwfFallbackEnabled"; "false" |]
+    use lifetime = app :> IAsyncDisposable
+    let selected = app.Services.GetRequiredService<Weather.IWeatherProvider>()
+    Assert.IsType<Weather.OpenMeteoWeatherProvider>(selected) |> ignore
+    return ()
+}
+
+[<Fact>]
 let ``host rejects invalid configuration on startup`` () =
     task {
         let app = WeatherApi.Program.createApp [| "--WeatherApi:MaxVertices"; "1"; "--WeatherApi:MaxConcurrency"; "0"; "--urls"; "http://127.0.0.1:0" |]

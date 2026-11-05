@@ -48,12 +48,25 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
             provider.GetRequiredService<UpstreamGate>(),
             provider.GetRequiredService<BoundedAsyncCache<Result<float<Domain.m> option list, Domain.AppError>>>()) :> Elevation.IElevationProvider) |> ignore
     builder.Services.AddHttpClient<Weather.OpenMeteoWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
+    builder.Services.AddHttpClient<EcmwfOpenData.EcmwfOpenDataWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     builder.Services.AddTransient<Weather.IWeatherProvider>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>()
-        let client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
-        ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
-            provider.GetRequiredService<UpstreamGate>(),
-            provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider) |> ignore
+        let gate = provider.GetRequiredService<UpstreamGate>()
+        let clients = provider.GetRequiredService<IHttpClientFactory>()
+        let ecmwf () =
+            let client = clients.CreateClient(typeof<EcmwfOpenData.EcmwfOpenDataWeatherProvider>.FullName)
+            EcmwfOpenData.EcmwfOpenDataWeatherProvider(client, options, gate) :> Weather.IWeatherProvider
+        match options.Value.WeatherService with
+        | "OpenMeteo" ->
+            let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+            let primary = ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
+                gate,
+                provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider
+            if options.Value.EcmwfFallbackEnabled then Weather.EcmwfFallbackWeatherProvider(primary, ecmwf()) :> Weather.IWeatherProvider
+            else primary
+        | "EcmwfOpenData" ->
+            ecmwf ()
+        | service -> raise (InvalidOperationException($"Unsupported weather service selection: {service}."))) |> ignore
     builder.Services.AddSingleton<ForecastService.IClock, ForecastService.SystemClock>() |> ignore
     builder.Services.AddTransient<ForecastService.Environment>() |> ignore
     builder.Services.AddSingleton<IForecastStore>(fun provider ->

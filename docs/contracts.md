@@ -55,12 +55,16 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | ElevationBaseUrl | https://api.open-meteo.com/v1/elevation | Absolute HTTPS URL without embedded user credentials |
 | ForecastBaseUrl | https://api.open-meteo.com/v1/forecast | Absolute HTTPS URL without embedded user credentials |
 | WeatherModel | gfs_global | Nonempty model selector |
+| WeatherService | OpenMeteo | `OpenMeteo` or `EcmwfOpenData`; selects the weather provider for the API process |
+| EcmwfFallbackEnabled | true | When enabled with `WeatherService=OpenMeteo`, switch the current forecast request to ECMWF after an upstream unavailable/timeout failure. |
+| EcmwfOpenDataBaseUrl | https://data.ecmwf.int/ecpds/home/opendata | Absolute HTTPS root URL without query, fragment, or embedded user credentials |
 | ApiKey | empty | Optional; provide through secrets/environment configuration |
 | ElevationBatchSize | 100 | 1–100 |
 | ForecastBatchSize | 2 | Positive; conservatively matches verified batching |
 | RequestTimeoutSeconds | 30 | 1–4,294,967 seconds; bounded by the cancellation timer |
 | MaxConcurrency | 4 | Positive |
 | MaxRequestBodyBytes | 1048576 | 1–16 MiB; maximum JSON request body in bytes |
+| MaxProviderResponseBytes | 4194304 | 1–64 MiB; maximum downloaded weather/index field size |
 | MaxRequestsPerMinute | 60 | Positive; fixed-window limit per client IP |
 | MaxRetryAttempts | 2 | 0–10 retries for transient provider failures |
 | ElevationCacheMinutes | 1440 | Positive |

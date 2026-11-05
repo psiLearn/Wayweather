@@ -12,7 +12,9 @@
     <Compile Include="Contracts.fs" />
     <Compile Include="Route.fs" />
     <Compile Include="Elevation.fs" />
+    <Compile Include="Grib2.fs" />
     <Compile Include="Weather.fs" />
+    <Compile Include="EcmwfOpenData.fs" />
     <Compile Include="Vertical.fs" />
     <Compile Include="Interpolation.fs" />
     <Compile Include="ForecastService.fs" />
@@ -24,6 +26,8 @@
 
   <ItemGroup>
     <PackageReference Include="Giraffe" Version="8.3.0" />
+    <PackageReference Include="GribSharp" Version="1.0.16" />
+    <PackageReference Include="Libaec" Version="0.2.0" />
   </ItemGroup>
 
 </Project>

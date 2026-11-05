@@ -54,6 +54,36 @@ module Weather =
         abstract GetSurfaceWindow: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<LocationForecast list, AppError>>
         abstract GetVertical: TimedSample list * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
 
+    type IWeatherProviderSelection =
+        abstract IsUsingEcmwfFallback: bool
+
+    /// Keeps one provider for the forecast after a transient primary-provider failure.
+    type EcmwfFallbackWeatherProvider(primary: IWeatherProvider, fallback: IWeatherProvider) =
+        let mutable fallbackSelected = 0
+
+        let invoke (primaryCall: unit -> Task<Result<'value, AppError>>) (fallbackCall: unit -> Task<Result<'value, AppError>>) = task {
+            if Threading.Volatile.Read(&fallbackSelected) = 1 then return! fallbackCall ()
+            else
+                match! primaryCall () with
+                | Error(ProviderUnavailable _ | ProviderTimeout _) ->
+                    Threading.Interlocked.Exchange(&fallbackSelected, 1) |> ignore
+                    return! fallbackCall ()
+                | result -> return result
+        }
+
+        interface IWeatherProvider with
+            member _.GetSurface(samples, ct) =
+                invoke (fun () -> primary.GetSurface(samples, ct)) (fun () -> fallback.GetSurface(samples, ct))
+            member _.GetSurfaceWindow(samples, start, finish, ct) =
+                invoke
+                    (fun () -> primary.GetSurfaceWindow(samples, start, finish, ct))
+                    (fun () -> fallback.GetSurfaceWindow(samples, start, finish, ct))
+            member _.GetVertical(samples, ct) =
+                invoke (fun () -> primary.GetVertical(samples, ct)) (fun () -> fallback.GetVertical(samples, ct))
+
+        interface IWeatherProviderSelection with
+            member _.IsUsingEcmwfFallback = Threading.Volatile.Read(&fallbackSelected) = 1
+
     [<CLIMutable>]
     type LocationDto = {
         latitude: Nullable<float>
@@ -142,8 +172,10 @@ module Weather =
             |> Result.bind (fun times ->
                 if times |> List.pairwise |> List.exists (fun (a, b) ->
                     let interval = b - a
-                    interval <> TimeSpan.FromHours(1.0) && interval <> TimeSpan.FromHours(3.0)) then
-                    bad "Timestamps must be ordered at one- or three-hour intervals without gaps."
+                    interval <> TimeSpan.FromHours(1.0)
+                    && interval <> TimeSpan.FromHours(3.0)
+                    && interval <> TimeSpan.FromHours(6.0)) then
+                    bad "Timestamps must be ordered at one-, three-, or six-hour intervals without gaps."
                 else Ok times)
         | _ -> bad "Expected hourly ISO 8601 timestamps with zero UTC offset."
 
@@ -173,6 +205,12 @@ module Weather =
         let present hour = hour.Weather.TemperatureC.IsSome
         (hours |> List.exists (fun hour -> hour.TimeUtc = arrival && present hour))
         || (hours |> List.pairwise |> List.exists (fun (a, b) -> a.TimeUtc < arrival && arrival < b.TimeUtc && present a && present b))
+
+    let internal createSurfaceSeries (sample: TimedSample) (hours: HourlyWeather list) (metadata: Metadata) =
+        if covers sample.ArrivalUtc hours then
+            Ok { RouteSample = sample; Values = hours; Source = metadata }
+        else
+            Error(MissingCoverage "Weather does not bracket the sample arrival with available temperature values.")
 
     let private parseLocation model retrieved index (sample: TimedSample) dto =
         if isNull (box dto) || not dto.latitude.HasValue || not dto.longitude.HasValue

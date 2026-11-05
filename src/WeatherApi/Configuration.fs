@@ -13,12 +13,16 @@ type WeatherApiOptions() =
     member val ElevationBaseUrl = "https://api.open-meteo.com/v1/elevation" with get, set
     member val ForecastBaseUrl = "https://api.open-meteo.com/v1/forecast" with get, set
     member val WeatherModel = "gfs_global" with get, set
+    member val WeatherService = "OpenMeteo" with get, set
+    member val EcmwfFallbackEnabled = true with get, set
+    member val EcmwfOpenDataBaseUrl = "https://data.ecmwf.int/ecpds/home/opendata" with get, set
     member val ApiKey = "" with get, set
     member val ElevationBatchSize = 100 with get, set
     member val ForecastBatchSize = 2 with get, set
     member val RequestTimeoutSeconds = 30 with get, set
     member val MaxConcurrency = 4 with get, set
     member val MaxRequestBodyBytes = 1048576 with get, set
+    member val MaxProviderResponseBytes = 4194304 with get, set
     member val MaxRequestsPerMinute = 60 with get, set
     member val MaxRetryAttempts = 2 with get, set
     member val ElevationCacheMinutes = 1440 with get, set
@@ -35,6 +39,14 @@ module Configuration =
         match Uri.TryCreate(value, UriKind.Absolute) with
         | true, uri -> uri.Scheme = Uri.UriSchemeHttps && String.IsNullOrEmpty uri.UserInfo
         | _ -> false
+    let private httpsRootUrl value =
+        match Uri.TryCreate(value, UriKind.Absolute) with
+        | true, uri ->
+            uri.Scheme = Uri.UriSchemeHttps
+            && String.IsNullOrEmpty uri.UserInfo
+            && String.IsNullOrEmpty uri.Query
+            && String.IsNullOrEmpty uri.Fragment
+        | _ -> false
 
     let validate (options: WeatherApiOptions) =
         [
@@ -44,11 +56,14 @@ module Configuration =
             "MaxSampleIntervalMinutes", positive options.MaxSampleIntervalMinutes, "must be positive and finite."
             "ElevationBaseUrl", httpsUrl options.ElevationBaseUrl, "must be an absolute HTTPS URL without user credentials."
             "ForecastBaseUrl", httpsUrl options.ForecastBaseUrl, "must be an absolute HTTPS URL without user credentials."
+            "WeatherService", Set.contains options.WeatherService (set ["OpenMeteo"; "EcmwfOpenData"]), "must be OpenMeteo or EcmwfOpenData."
+            "EcmwfOpenDataBaseUrl", httpsRootUrl options.EcmwfOpenDataBaseUrl, "must be an absolute HTTPS root URL without query, fragment, or embedded user credentials."
             "WeatherModel", not (String.IsNullOrWhiteSpace options.WeatherModel), "must not be empty."
             "ElevationBatchSize", options.ElevationBatchSize > 0 && options.ElevationBatchSize <= 100, "must be between 1 and 100."
             "ForecastBatchSize", options.ForecastBatchSize > 0, "must be positive."
             "MaxConcurrency", options.MaxConcurrency > 0, "must be positive."
             "MaxRequestBodyBytes", options.MaxRequestBodyBytes > 0 && options.MaxRequestBodyBytes <= 16 * 1024 * 1024, "must be between 1 and 16 MiB."
+            "MaxProviderResponseBytes", options.MaxProviderResponseBytes > 0 && options.MaxProviderResponseBytes <= 64 * 1024 * 1024, "must be between 1 and 64 MiB."
             "MaxRequestsPerMinute", options.MaxRequestsPerMinute > 0, "must be positive."
             "MaxRetryAttempts", options.MaxRetryAttempts >= 0 && options.MaxRetryAttempts <= 10, "must be between 0 and 10."
             "RequestTimeoutSeconds", validRequestTimeout options.RequestTimeoutSeconds, $"must be between 1 and {maxRequestTimeoutSeconds}."

@@ -1,0 +1,19 @@
+{
+  "provider": "ECMWF Open Data",
+  "model": "IFS 0.25 degree operational forecast",
+  "runUtc": "2026-10-29T12:00:00Z",
+  "forecastStepHours": 6,
+  "levelType": "sfc",
+  "sourceIndex": "https://data.ecmwf.int/ecpds/home/opendata/20261029/12z/ifs/0p25/oper/20261029120000-6h-oper-fc.index",
+  "sourceGrib": "https://data.ecmwf.int/ecpds/home/opendata/20261029/12z/ifs/0p25/oper/20261029120000-6h-oper-fc.grib2",
+  "capturedAtUtc": "2026-10-30T00:16:00Z",
+  "license": "CC-BY-4.0",
+  "attribution": "ECMWF Open Data, IFS",
+  "fields": [
+    { "parameter": "2t", "file": "ecmwf-2t-20261029-12z-step6.grib2", "sourceByteOffset": 22772827, "sourceByteLength": 317419 },
+    { "parameter": "10u", "file": "ecmwf-10u-20261029-12z-step6.grib2", "sourceByteOffset": 18847810, "sourceByteLength": 616902 },
+    { "parameter": "10v", "file": "ecmwf-10v-20261029-12z-step6.grib2", "sourceByteOffset": 20484812, "sourceByteLength": 604830 },
+    { "parameter": "10fg", "file": "ecmwf-10fg-20261029-12z-step6.grib2", "sourceByteOffset": 7998302, "sourceByteLength": 645968 },
+    { "parameter": "tp", "file": "ecmwf-tp-20261029-12z-step6.grib2", "sourceByteOffset": 14621256, "sourceByteLength": 324475 }
+  ]
+}
