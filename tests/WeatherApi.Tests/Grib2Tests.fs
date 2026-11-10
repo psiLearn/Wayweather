@@ -147,7 +147,67 @@ let ``parser decodes GRIB2 field metadata grid and constant value`` () =
         Assert.Equal(2.0, field.Grid.LatitudeIncrement)
         Assert.Equal(1.0, field.Grid.LongitudeIncrement)
         Assert.Equal<float option>(Some 280.0, field.Values[0])
-        Assert.Equal<float option>(Some 280.0, sampleNearest 0.0 0.0 field)
+        Assert.Equal<float option>(Some 280.0, sampleBilinear 0.0 0.0 field)
+
+[<Fact>]
+let ``GRIB2 samples bilinearly between four surrounding grid cells`` () =
+    let field = {
+        Discipline = 0
+        ParameterCategory = 0
+        ParameterNumber = 0
+        ParameterName = "Temperature"
+        Units = "K"
+        LevelType = 1
+        Level = 0.0
+        LevelDescription = "surface"
+        ReferenceTime = DateTime(2026, 10, 30, 0, 0, 0, DateTimeKind.Utc)
+        ValidTime = DateTime(2026, 10, 30, 3, 0, 0, DateTimeKind.Utc)
+        ForecastTime = 3
+        Grid = {
+            Ni = 2
+            Nj = 2
+            FirstLatitude = 0.0
+            FirstLongitude = 0.0
+            LastLatitude = 1.0
+            LastLongitude = 1.0
+            LatitudeIncrement = 1.0
+            LongitudeIncrement = 1.0
+            ScanMode = 0uy
+        }
+        Values = [| Some 0.0; Some 10.0; Some 20.0; Some 30.0 |]
+    }
+    Assert.Equal(Some 7.5, sampleBilinear 0.25 0.25 field)
+    Assert.Equal(Some 15.0, sampleBilinear 0.5 0.5 field)
+    Assert.Equal(None, sampleBilinear 2.0 0.5 field)
+
+[<Fact>]
+let ``GRIB2 bilinear sampling renormalizes available cells around missing grid values`` () =
+    let field = {
+        Discipline = 0
+        ParameterCategory = 0
+        ParameterNumber = 0
+        ParameterName = "Temperature"
+        Units = "K"
+        LevelType = 1
+        Level = 0.0
+        LevelDescription = "surface"
+        ReferenceTime = DateTime(2026, 10, 30, 0, 0, 0, DateTimeKind.Utc)
+        ValidTime = DateTime(2026, 10, 30, 3, 0, 0, DateTimeKind.Utc)
+        ForecastTime = 3
+        Grid = {
+            Ni = 2
+            Nj = 2
+            FirstLatitude = 0.0
+            FirstLongitude = 0.0
+            LastLatitude = 1.0
+            LastLongitude = 1.0
+            LatitudeIncrement = 1.0
+            LongitudeIncrement = 1.0
+            ScanMode = 0uy
+        }
+        Values = [| Some 0.0; None; Some 20.0; Some 30.0 |]
+    }
+    Assert.Equal(Some(50.0 / 3.0), sampleBilinear 0.5 0.5 field)
 
 [<Fact>]
 let ``parser reports empty input and unsupported editions`` () =

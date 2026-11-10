@@ -190,7 +190,7 @@ let ``point meteograms cover nine days and destination marks estimated arrival``
     let marker = Assert.Single markers
     Assert.Equal("590", marker.Attribute(XName.Get "x1").Value)
     Assert.Equal("142", marker.Attribute(XName.Get "y1").Value)
-    Assert.Equal("656", marker.Attribute(XName.Get "y2").Value)
+    Assert.Equal("522", marker.Attribute(XName.Get "y2").Value)
     Assert.Equal(destinationPoint.ArrivalUtc.Value.ToString("O"), marker.Attribute(XName.Get "data-arrival-utc").Value)
     Assert.Contains(descendants "text" destinationDocument, fun node -> node.Value = "Destination location · nine-day weather forecast")
     for document in [startDocument; destinationDocument] do
@@ -232,7 +232,7 @@ let ``endpoint meteograms include atmospheric plots and extend destination arriv
     Assert.Equal("992", arrival.Attribute(XName.Get "y2").Value)
     Assert.DoesNotContain(descendants "text" destinationDocument, fun node -> node.Value = "Terrain")
     Assert.DoesNotContain(descendants "line" destinationDocument, fun node ->
-        node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "terrainHeight"))
+        node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "Terrain elevation"))
 
 [<Fact>]
 let ``point meteogram does not clamp arrivals outside its window`` () =

@@ -122,10 +122,12 @@ module EcmwfOpenData =
         client: HttpClient,
         configured: IOptions<WeatherApiOptions>,
         gate: UpstreamGate,
+        fieldCache: BoundedAsyncCache<Result<byte array, AppError>>,
         utcNow: unit -> DateTimeOffset
     ) =
         let options = configured.Value
         let root = options.EcmwfOpenDataBaseUrl.TrimEnd('/')
+        let activeFieldCache = fieldCache
 
         let runDatePath (run: DateTimeOffset) = run.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
         let runHourPath (run: DateTimeOffset) = run.ToString("HH", CultureInfo.InvariantCulture) + "z"
@@ -181,7 +183,11 @@ module EcmwfOpenData =
                     return Error(ProviderUnavailable "ECMWF index omitted required 2 m temperature.")
                 | Ok None -> return! loadFields index run step rest (Map.add parameter None values) ct
                 | Ok(Some range) ->
-                    match! send (dataUri run step) (Some range) ct with
+                    let uri = dataUri run step
+                    let key = $"ecmwf-field|{uri.AbsoluteUri}|{range.Offset}|{range.Length}"
+                    let! cached = activeFieldCache.GetOrAdd(key, ct, fun token -> send uri (Some range) token)
+                    Telemetry.recordCache "weather" (cached.Disposition <> CacheMiss)
+                    match cached.Value with
                     | Error issue -> return Error issue
                     | Ok data ->
                         match Grib2.parseBytes data with
@@ -258,19 +264,19 @@ module EcmwfOpenData =
                             data |> Map.tryFind step |> Option.bind (Map.tryFind name) |> Option.flatten
                         let weatherAt (sample: TimedSample) (time: DateTimeOffset) : Weather.HourlyWeather =
                             let step = int (time - run).TotalHours
-                            let temperature = getField step "2t" |> Option.bind (Grib2.sampleNearest sample.Position.Latitude sample.Position.Longitude)
-                            let windU = getField step "10u" |> Option.bind (Grib2.sampleNearest sample.Position.Latitude sample.Position.Longitude)
-                            let windV = getField step "10v" |> Option.bind (Grib2.sampleNearest sample.Position.Latitude sample.Position.Longitude)
-                            let gust = getField step "10fg" |> Option.bind (Grib2.sampleNearest sample.Position.Latitude sample.Position.Longitude)
+                            let temperature = getField step "2t" |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
+                            let windU = getField step "10u" |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
+                            let windV = getField step "10v" |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
+                            let gust = getField step "10fg" |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
                             let previousStep = steps |> List.tryFindBack (fun candidate -> candidate < step)
                             let currentPrecipitation =
                                 getField step "tp"
-                                |> Option.bind (Grib2.sampleNearest sample.Position.Latitude sample.Position.Longitude)
+                                |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
                             let previousPrecipitation =
                                 previousStep
                                 |> Option.bind (fun previous ->
                                     getField previous "tp"
-                                    |> Option.bind (Grib2.sampleNearest sample.Position.Latitude sample.Position.Longitude))
+                                    |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude))
                             let precipitation = currentPrecipitation |> Option.bind (fun current -> intervalPrecipitationMm step current previousPrecipitation)
                             let windSpeed =
                                 match windU, windV with
@@ -362,4 +368,20 @@ module EcmwfOpenData =
                 return Error(ProviderUnavailable "ECMWF Open Data currently provides surface fields only through this adapter.")
             }
 
-        new(client, configured, gate) = EcmwfOpenDataWeatherProvider(client, configured, gate, fun () -> DateTimeOffset.UtcNow)
+        new(client, configured, gate, fieldCache) =
+            EcmwfOpenDataWeatherProvider(client, configured, gate, fieldCache, fun () -> DateTimeOffset.UtcNow)
+
+        new(client, configured, gate, utcNow) =
+            EcmwfOpenDataWeatherProvider(
+                client,
+                configured,
+                gate,
+                BoundedAsyncCache<Result<byte array, AppError>>(
+                    min 32 configured.Value.MaxStoredResults,
+                    TimeSpan.FromMinutes(float configured.Value.ForecastCacheMinutes),
+                    (fun () -> DateTimeOffset.UtcNow),
+                    Result.isOk),
+                utcNow)
+
+        new(client, configured, gate) =
+            EcmwfOpenDataWeatherProvider(client, configured, gate, fun () -> DateTimeOffset.UtcNow)

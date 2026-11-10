@@ -300,6 +300,61 @@ module Grib2 =
             | :? OverflowException as issue -> Error(InvalidMessage issue.Message)
             | :? IndexOutOfRangeException as issue -> Error(InvalidMessage issue.Message)
 
+    /// Samples a regular latitude/longitude grid using bilinear interpolation.
+    let sampleBilinear (latitude: float) (longitude: float) (field: Field) =
+        let grid = field.Grid
+        if not (Double.IsFinite latitude && Double.IsFinite longitude)
+           || abs latitude > 90.0 || abs longitude > 180.0
+           || grid.Ni <= 0 || grid.Nj <= 0
+           || not (Double.IsFinite grid.FirstLatitude && Double.IsFinite grid.LastLatitude
+                   && Double.IsFinite grid.FirstLongitude && Double.IsFinite grid.LastLongitude)
+           || not (Double.IsFinite grid.LatitudeIncrement && Double.IsFinite grid.LongitudeIncrement)
+           || grid.LatitudeIncrement <= 0.0 || grid.LongitudeIncrement <= 0.0
+           || int64 field.Values.Length <> int64 grid.Ni * int64 grid.Nj then None
+        else
+            let latitudeDirection = if grid.LastLatitude >= grid.FirstLatitude then 1.0 else -1.0
+            let longitudeDirection = if grid.ScanMode &&& 0x80uy <> 0uy then -1.0 else 1.0
+            let latitudeDelta = (latitude - grid.FirstLatitude) * latitudeDirection
+            let longitudeValue = if longitude < 0.0 then longitude + 360.0 else longitude
+            let firstLongitude = if grid.FirstLongitude < 0.0 then grid.FirstLongitude + 360.0 else grid.FirstLongitude
+            let longitudeDelta =
+                if longitudeDirection > 0.0 then (longitudeValue - firstLongitude + 360.0) % 360.0
+                else (firstLongitude - longitudeValue + 360.0) % 360.0
+            let rowPosition = latitudeDelta / grid.LatitudeIncrement
+            let columnPosition = longitudeDelta / grid.LongitudeIncrement
+            let row = int (Math.Floor rowPosition)
+            let column = int (Math.Floor columnPosition) % grid.Ni
+            if rowPosition < 0.0 || rowPosition > float (grid.Nj - 1) || row < 0 || row >= grid.Nj then None
+            else
+                let nextRow = min (grid.Nj - 1) (row + 1)
+                let nextColumn = (column + 1) % grid.Ni
+                let rowFraction = rowPosition - float row
+                let columnFraction = columnPosition - floor columnPosition
+                let valueAt rowIndex columnIndex =
+                    let scanColumn =
+                        if grid.ScanMode &&& 0x10uy <> 0uy && rowIndex % 2 = 1 then grid.Ni - 1 - columnIndex
+                        else columnIndex
+                    let index =
+                        if grid.ScanMode &&& 0x20uy <> 0uy then scanColumn * grid.Nj + rowIndex
+                        else rowIndex * grid.Ni + scanColumn
+                    field.Values |> Array.tryItem index |> Option.flatten
+                let corners = [
+                    (row, column), (1.0 - rowFraction) * (1.0 - columnFraction)
+                    (row, nextColumn), (1.0 - rowFraction) * columnFraction
+                    (nextRow, column), rowFraction * (1.0 - columnFraction)
+                    (nextRow, nextColumn), rowFraction * columnFraction
+                ]
+                let weightedValues =
+                    corners
+                    |> List.choose (fun ((rowIndex, columnIndex), weight) ->
+                        if weight <= 0.0 then None
+                        else valueAt rowIndex columnIndex |> Option.map (fun value -> value, weight))
+                let totalWeight = weightedValues |> List.sumBy snd
+                if totalWeight <= 0.0 then None
+                else
+                    let interpolated = (weightedValues |> List.sumBy (fun (value, weight) -> value * weight)) / totalWeight
+                    if Double.IsFinite interpolated then Some interpolated else None
+
     /// Samples a regular latitude/longitude grid at its nearest grid point.
     let sampleNearest (latitude: float) (longitude: float) (field: Field) =
         let grid = field.Grid
@@ -324,10 +379,9 @@ module Grib2 =
             let column = int (Math.Round(longitudeDelta / grid.LongitudeIncrement, MidpointRounding.AwayFromZero)) % grid.Ni
             if row < 0 || row >= grid.Nj then None
             else
-                let scanRow = row
-                let scanColumn = if grid.ScanMode &&& 0x10uy <> 0uy && scanRow % 2 = 1 then grid.Ni - 1 - column else column
+                let scanColumn = if grid.ScanMode &&& 0x10uy <> 0uy && row % 2 = 1 then grid.Ni - 1 - column else column
                 let index =
-                    if grid.ScanMode &&& 0x20uy <> 0uy then scanColumn * grid.Nj + scanRow
-                    else scanRow * grid.Ni + scanColumn
+                    if grid.ScanMode &&& 0x20uy <> 0uy then scanColumn * grid.Nj + row
+                    else row * grid.Ni + scanColumn
                 field.Values |> Array.tryItem index |> Option.flatten
 

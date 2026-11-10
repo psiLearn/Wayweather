@@ -37,6 +37,9 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     builder.Services.AddSingleton<BoundedAsyncCache<Result<string, Domain.AppError>>>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
         BoundedAsyncCache(options.MaxStoredResults, TimeSpan.FromMinutes(float options.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
+    builder.Services.AddSingleton<BoundedAsyncCache<Result<byte array, Domain.AppError>>>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        BoundedAsyncCache(min 32 options.MaxStoredResults, TimeSpan.FromMinutes(float options.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
     builder.Services.AddSingleton<ForecastRateLimiter>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
         ForecastRateLimiter(options.MaxRequestsPerMinute, fun () -> DateTimeOffset.UtcNow)) |> ignore
@@ -55,7 +58,12 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
         let clients = provider.GetRequiredService<IHttpClientFactory>()
         let ecmwf () =
             let client = clients.CreateClient(typeof<EcmwfOpenData.EcmwfOpenDataWeatherProvider>.FullName)
-            EcmwfOpenData.EcmwfOpenDataWeatherProvider(client, options, gate) :> Weather.IWeatherProvider
+            EcmwfOpenData.EcmwfOpenDataWeatherProvider(
+                client,
+                options,
+                gate,
+                provider.GetRequiredService<BoundedAsyncCache<Result<byte array, Domain.AppError>>>())
+                :> Weather.IWeatherProvider
         match options.Value.WeatherService with
         | "OpenMeteo" ->
             let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)

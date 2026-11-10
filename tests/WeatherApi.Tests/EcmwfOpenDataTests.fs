@@ -98,7 +98,7 @@ let ``ECMWF CCSDS fixture decodes real temperature values and grid`` () =
         Assert.Equal(6, field.ForecastTime)
         Assert.Equal(1440, field.Grid.Ni)
         Assert.Equal(721, field.Grid.Nj)
-        let berlinValue = Grib2.sampleNearest 52.52 13.405 field
+        let berlinValue = Grib2.sampleBilinear 52.52 13.405 field
         Assert.True(berlinValue |> Option.exists (fun value -> value >= 180.0 && value <= 330.0))
 
 [<Fact>]
@@ -122,7 +122,7 @@ let ``captured ECMWF surface fields decode the expected units and plausible valu
             | Some value ->
                 Assert.True(value.Units = units,
                             $"ECMWF {parameter} is GRIB parameter {value.ParameterCategory}-{value.ParameterNumber} with units '{value.Units}'.")
-                let berlinValue = Grib2.sampleNearest 52.52 13.405 value
+                let berlinValue = Grib2.sampleBilinear 52.52 13.405 value
                 Assert.True(berlinValue |> Option.exists (fun item -> item >= minimum && item <= maximum),
                             $"ECMWF {parameter} sample was outside the expected range.")
 
@@ -243,6 +243,26 @@ let ``ECMWF provider window returns its three-hourly forecast samples`` () = tas
         Assert.Equal(run, forecast.Hours.Head.TimeUtc)
         Assert.Equal(run.AddHours 3.0, forecast.Hours[1].TimeUtc)
     | other -> failwithf "Expected a two-step ECMWF window, got %A" other
+}
+
+[<Fact>]
+let ``ECMWF provider reuses cached GRIB fields across route and endpoint requests`` () = task {
+    let dataRequests = ResizeArray<string>()
+    use handler = new Handler(fun request -> task {
+        if request.RequestUri.AbsolutePath.EndsWith(".index", StringComparison.Ordinal) then
+            let line = $"{{\"param\":\"2t\",\"levtype\":\"sfc\",\"_offset\":0,\"_length\":{grib.Length}}}"
+            return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(line))
+        else
+            dataRequests.Add request.RequestUri.AbsolutePath
+            return new HttpResponseMessage(HttpStatusCode.PartialContent, Content = new ByteArrayContent(grib))
+    })
+    let weather = provider handler
+    let! route = weather.GetSurface([sample (run.AddHours 1.5)], CancellationToken.None)
+    Assert.True(Result.isOk route)
+    let requestsAfterRoute = dataRequests.Count
+    let! endpoints = weather.GetSurfaceWindow([sample run], run, run.AddHours 3.0, CancellationToken.None)
+    Assert.True(Result.isOk endpoints)
+    Assert.Equal(requestsAfterRoute, dataRequests.Count)
 }
 
 [<Fact>]
