@@ -54,6 +54,9 @@ module Weather =
         abstract GetSurfaceWindow: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<LocationForecast list, AppError>>
         abstract GetVertical: TimedSample list * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
 
+    type IWeatherVerticalWindowProvider =
+        abstract GetVerticalWindow: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
+
     type IWeatherProviderSelection =
         abstract IsUsingEcmwfFallback: bool
 
@@ -80,6 +83,14 @@ module Weather =
                     (fun () -> fallback.GetSurfaceWindow(samples, start, finish, ct))
             member _.GetVertical(samples, ct) =
                 invoke (fun () -> primary.GetVertical(samples, ct)) (fun () -> fallback.GetVertical(samples, ct))
+
+        interface IWeatherVerticalWindowProvider with
+            member _.GetVerticalWindow(samples, start, finish, ct) =
+                let getWindow (provider: IWeatherProvider) =
+                    match provider with
+                    | :? IWeatherVerticalWindowProvider as windowProvider -> windowProvider.GetVerticalWindow(samples, start, finish, ct)
+                    | _ -> Task.FromResult(Error(ProviderUnavailable "Weather provider does not supply vertical forecast windows."))
+                invoke (fun () -> getWindow primary) (fun () -> getWindow fallback)
 
         interface IWeatherProviderSelection with
             member _.IsUsingEcmwfFallback = Threading.Volatile.Read(&fallbackSelected) = 1
@@ -370,6 +381,9 @@ module Weather =
         | Some first, Some last -> first.TimeUtc <= start && last.TimeUtc >= finish
         | _ -> false
 
+    let private overlapsVerticalWindow start finish (hours: HourlyVerticalWeather list) =
+        hours |> List.exists (fun hour -> hour.TimeUtc >= start && hour.TimeUtc <= finish)
+
     let private requestUri (options: WeatherApiOptions) requestedFields batch =
         let numbers (select: TimedSample -> float) = batch.Samples |> List.map (fun sample -> (select sample).ToString("R", CultureInfo.InvariantCulture)) |> String.concat ","
         let elevations = batch.Samples |> List.choose _.TerrainElevation
@@ -493,4 +507,30 @@ module Weather =
                     match samples |> List.chunkBySize options.ForecastBatchSize |> traverse prepareBatch with
                     | Error issue -> return Error issue
                     | Ok batches -> return! fetchAll verticalFields parseVerticalResponse batches ct []
+            }
+
+        interface IWeatherVerticalWindowProvider with
+            member _.GetVerticalWindow(samples, start, finish, ct) = task {
+                ct.ThrowIfCancellationRequested()
+                let issues = Configuration.validate options
+                if not issues.IsEmpty then
+                    return Error(Validation(issues |> List.map (fun message -> { Field = "weather"; Message = message })))
+                elif samples |> List.exists (fun sample ->
+                    not (Double.IsFinite sample.Position.Latitude && Double.IsFinite sample.Position.Longitude)
+                    || abs sample.Position.Latitude > 90.0 || abs sample.Position.Longitude > 180.0
+                    || (sample.TerrainElevation |> Option.exists (float >> Double.IsFinite >> not))) then
+                    return Error(Validation [{ Field = "samples"; Message = "Invalid weather sample coordinates or elevation." }])
+                else
+                    match prepareWindowBatches options samples start finish with
+                    | Error issue -> return Error issue
+                    | Ok batches ->
+                        match! fetchAll verticalFields parseVerticalResponse batches ct [] with
+                        | Error issue -> return Error issue
+                        | Ok series ->
+                            let startUtc = floorHour start
+                            let endUtc = floorHour finish
+                            if series |> List.exists (fun item -> not (overlapsVerticalWindow startUtc endUtc item.Hours)) then
+                                return Error(MissingCoverage "Weather provider returned no vertical data inside the requested forecast window.")
+                            else
+                                return Ok series
             }

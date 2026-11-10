@@ -27,6 +27,32 @@ npm start
 
 Open <http://localhost:5173>. The F# Fable/Elmish app uses an F# Leaflet/OpenStreetMap map view, starts at the browser current position when available, supports scroll-wheel map zoom, GPX and GeoJSON import plus GeoJSON route export, reports route length, and lets you reverse or fit the route. Imports fit the map automatically. Phone-sized screens use compact, accessible map-action symbols. Forecasts use exactly 91 evenly spaced samples and display the API meteogram. The map and meteogram can each be expanded to fullscreen. The interface and chart share an Arial/Helvetica system font stack. The layout supports phone, tablet, and desktop widths. Browser-local time uses the offset for the selected date, including daylight-saving changes. The light/dark theme follows system preference until manually changed and remembers the selection. Development CORS allows the local Vite origins; deployment configuration and map attribution details are in the [client README](src/WeatherApp.Client/README.md).
 
+## Raspberry Pi OS 64-bit deployment
+
+On a Docker host with Buildx enabled, build ARM64 API and production client images and package them into a tar archive:
+
+```powershell
+./scripts/build-raspi64.ps1
+```
+
+Copy the archive and Compose file directly to a Raspberry Pi running 64-bit Raspberry Pi OS with Docker Engine and the Compose plugin installed. From PowerShell in the repository root, create a destination directory and upload both files over SSH (replace `raspberrypi.local` and `pi` with your Pi's host name and login if needed):
+
+```powershell
+ssh pi@raspberrypi.local "mkdir -p ~/weatherapp"
+scp artifacts/raspi64/weatherapp-raspi64.tar artifacts/raspi64/docker-compose.raspi.yml pi@raspberrypi.local:weatherapp/
+```
+
+On the Pi, load and start the images:
+
+```sh
+cd ~/weatherapp
+docker load --input weatherapp-raspi64.tar
+docker compose -f docker-compose.raspi.yml up -d
+docker compose -f docker-compose.raspi.yml ps
+```
+
+Open `http://raspberrypi.local:8080` (or use the Pi's IP address). To deploy an update, rerun the build script on the host and repeat the `scp`, `docker load`, and `docker compose up -d` commands. The production client serves static files and proxies API requests on the same origin. The Pi Compose configuration disables ECMWF failover because the current Libaec package does not include a Linux ARM64 native library; Open-Meteo remains selected. Enable failover only after supplying and testing an ARM64 libaec build. Forecast results are stored in memory and are cleared when the API container restarts.
+
 F# / Giraffe route weather API. The host, provider verification, request contracts, timed route calculation, terrain elevation, surface and pressure-level weather retrieval, interpolation, forecast orchestration, POST/GET endpoints, and SVG meteogram are implemented. The API includes GRIB2 decoding for common templates and ECMWF CCSDS/AEC template 5.42, verified against captured ECMWF temperature, wind, gust, and precipitation fields. Open-Meteo is the default provider, with request-scoped ECMWF Open Data failover on transient upstream errors. Results are held in a bounded in-memory store. See [provider decisions](docs/providers.md), [HTTP/API contracts](docs/contracts.md), [meteogram](docs/meteogram.md), [vertical profiles](docs/vertical-profiles.md), [GRIB2 parsing](docs/grib2.md), [route calculation](docs/routes.md), [terrain enrichment](docs/elevation.md), [weather providers](docs/weather.md), and [forecast orchestration](docs/forecast-service.md).
 
 The API requires .NET SDK 10.0.402 (or a later patch in that feature band, as configured in `global.json`). PowerShell is required for the optional live smoke script.
@@ -43,7 +69,7 @@ The client checks are documented in [the client README](src/WeatherApp.Client/RE
 
 `GET http://localhost:5080/health` returns HTTP 200 with `{"status":"healthy"}`. This endpoint checks that the host is running; it does not check external weather providers. Unknown routes return HTTP 404.
 
-Create a forecast with `POST /api/v1/route-forecasts` using the request shown in [the API contract](docs/contracts.md). Set `includeVerticalProfile` to `true` to request pressure-level data and the atmospheric temperature cross-section; the web app enables this by default. A successful response is HTTP 201, includes a `Location` header and `resultUrl`, and can be retrieved with `GET /api/v1/route-forecasts/{id}`. Its `meteogramUrl` returns the route chart; `startMeteogramUrl` and `destinationMeteogramUrl` return nine-day charts for the route endpoints. The destination chart marks estimated arrival when it is within the window and clearly reports when it is outside. Errors use `application/problem+json`; unavailable optional vertical data is reported with sample quality flags while surface results remain available. Forecasts expire after `WeatherApi:ResultTtlMinutes`; process restart clears them, and the store evicts the soonest-expiring live result when `WeatherApi:MaxStoredResults` is reached.
+Create a forecast with `POST /api/v1/route-forecasts` using the request shown in [the API contract](docs/contracts.md). Set `includeVerticalProfile` to `true` to request pressure-level data and the atmospheric temperature cross-section; the web app enables this by default. A successful response is HTTP 201, includes a `Location` header and `resultUrl`, and can be retrieved with `GET /api/v1/route-forecasts/{id}`. Its `meteogramUrl` returns the route chart; `startMeteogramUrl` and `destinationMeteogramUrl` return nine-day charts for the route endpoints, including an atmospheric profile where provider data is available. Gaps indicate times outside pressure-level coverage. The destination chart marks estimated arrival when it is within the window and clearly reports when it is outside. Errors use `application/problem+json`; unavailable optional vertical data is reported with sample quality flags while surface results remain available. Forecasts expire after `WeatherApi:ResultTtlMinutes`; process restart clears them, and the store evicts the soonest-expiring live result when `WeatherApi:MaxStoredResults` is reached.
 
 The route timing model assumes one constant `averageSpeedKmh` for the entire path; it does not account for stops, slope, or changing speed. Weather uses Open-Meteo by default and switches the current forecast request to ECMWF Open Data after a transient provider failure or timeout. Set `WeatherApi__WeatherService=EcmwfOpenData` to use ECMWF directly, or `WeatherApi__EcmwfFallbackEnabled=false` to disable failover. ECMWF currently supplies surface fields only, so pressure-level profiles are unavailable when it is selected. Terrain elevation continues to use Copernicus DEM GLO-90 with EGM2008 vertical reference. Forecast responses include provider attribution. See the versioned [OpenAPI contract](docs/openapi.json) and the detailed [provider notes](docs/providers.md).
 

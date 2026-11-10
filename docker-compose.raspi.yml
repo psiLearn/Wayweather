@@ -1,0 +1,27 @@
+services:
+  api:
+    image: weatherapp-api:raspi64
+    platform: linux/arm64
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://0.0.0.0:5080
+      WeatherApi__EcmwfFallbackEnabled: "false"
+    expose:
+      - "5080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:5080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  client:
+    image: weatherapp-client:raspi64
+    platform: linux/arm64
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped

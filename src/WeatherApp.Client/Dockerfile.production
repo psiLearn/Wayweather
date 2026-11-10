@@ -1,0 +1,14 @@
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS node
+
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /client
+COPY --from=node /usr/local/ /usr/local/
+COPY src/WeatherApp.Client/ ./
+RUN dotnet tool restore \
+    && npm ci \
+    && npm run build
+
+FROM nginx:alpine AS runtime
+COPY src/WeatherApp.Client/nginx.production.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /client/dist/ /usr/share/nginx/html/
+EXPOSE 80

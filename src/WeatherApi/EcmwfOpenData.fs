@@ -356,4 +356,10 @@ module EcmwfOpenData =
                 return Error(ProviderUnavailable "ECMWF Open Data currently provides surface fields only through this adapter.")
             }
 
+        interface Weather.IWeatherVerticalWindowProvider with
+            member _.GetVerticalWindow(_, _, _, ct) = task {
+                ct.ThrowIfCancellationRequested()
+                return Error(ProviderUnavailable "ECMWF Open Data currently provides surface fields only through this adapter.")
+            }
+
         new(client, configured, gate) = EcmwfOpenDataWeatherProvider(client, configured, gate, fun () -> DateTimeOffset.UtcNow)

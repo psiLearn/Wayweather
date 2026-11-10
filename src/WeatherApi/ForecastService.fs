@@ -72,6 +72,26 @@ module ForecastService =
         && List.map (fun (item: Weather.VerticalSeries) -> item.Sample) series
            = List.map (fun (item: Elevation.EnrichedSample) -> item.Sample) enriched
 
+    let private attachPointProfiles (expected: TimedSample list) (series: Weather.VerticalSeries list) (endpoints: EndpointForecasts) =
+        let expectedPositions = expected |> List.map _.Position
+        let actualPositions = series |> List.map (fun item -> item.Sample.Position)
+        if expected.Length <> 2 || series.Length <> 2 || expectedPositions <> actualPositions then
+            endpoints
+        else
+            let attach (point: PointForecast) (profileSeries: Weather.VerticalSeries) : PointForecast =
+                let samples =
+                    point.Samples
+                    |> List.map (fun sample ->
+                        let result = Vertical.atArrival sample.RouteSample profileSeries
+                        { sample with VerticalProfile = result.Profile; QualityFlags = List.distinct(sample.QualityFlags @ result.QualityFlags) })
+                { point with Samples = samples }
+            match series with
+            | startProfile :: [destinationProfile] -> {
+                Start = attach endpoints.Start startProfile
+                Destination = attach endpoints.Destination destinationProfile
+              }
+            | _ -> endpoints
+
     let private createPointForecast (position: Position) elevation startUtc endUtc arrivalUtc (location: Weather.LocationForecast) =
         let samples =
             location.Hours
@@ -202,6 +222,17 @@ module ForecastService =
                                 | Error issue -> return Error issue
                                 | Ok endpointForecasts ->
                                     cancellationToken.ThrowIfCancellationRequested()
+                                    let! endpointForecasts = task {
+                                        if not request.IncludeVerticalProfile then
+                                            return endpointForecasts
+                                        else
+                                            match env.WeatherProvider with
+                                            | :? Weather.IWeatherVerticalWindowProvider as provider ->
+                                                match! provider.GetVerticalWindow(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
+                                                | Ok profiles -> return attachPointProfiles windowSamples profiles endpointForecasts
+                                                | Error _ -> return endpointForecasts
+                                            | _ -> return endpointForecasts
+                                    }
                                     let fallbackSelected =
                                         match env.WeatherProvider with
                                         | :? Weather.IWeatherProviderSelection as selection -> selection.IsUsingEcmwfFallback

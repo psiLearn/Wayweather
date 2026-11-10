@@ -54,6 +54,25 @@ let private nineDayBody (startUtc: DateTimeOffset) (endUtc: DateTimeOffset) =
                 for _ in 1 .. times.Count do values.Add(value.DeepClone())
             hourly[key] <- values
     root.ToJsonString()
+let private nineDayVerticalBody (startUtc: DateTimeOffset) (endUtc: DateTimeOffset) =
+    let root = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pressure-levels.json"))).AsArray()
+    let times = JsonArray()
+    let mutable time = startUtc
+    while time <= endUtc do
+        times.Add(JsonValue.Create(time.ToString("yyyy-MM-ddTHH:mm", Globalization.CultureInfo.InvariantCulture)))
+        time <- time.AddHours 1.0
+    for location in root do
+        let hourly = location["hourly"].AsObject()
+        let entries = hourly |> Seq.map (fun entry -> entry.Key, entry.Value.DeepClone()) |> Seq.toArray
+        for key, original in entries do
+            let values = JsonArray()
+            if key = "time" then
+                for timestamp in times do values.Add(timestamp.DeepClone())
+            else
+                let value = (original.AsArray()[0]).DeepClone()
+                for _ in 1 .. times.Count do values.Add(value.DeepClone())
+            hourly[key] <- values
+    root.ToJsonString()
 let private fetch body input = task {
     use handler = new Handler(fun _ _ -> Task.FromResult(jsonResponse body))
     use client = new HttpClient(handler)
@@ -136,6 +155,45 @@ let ``point forecast window covers nine days and preserves three hour precipitat
         let afterFiveDays = location.Hours |> List.find (fun hour -> hour.TimeUtc = startUtc.AddHours 123.0)
         Assert.Equal(Some(afterFiveDays.TimeUtc.AddHours(-3.0)), afterFiveDays.Weather.PrecipitationIntervalStartUtc)
         Assert.Equal(Some afterFiveDays.TimeUtc, afterFiveDays.Weather.PrecipitationIntervalEndUtc)
+}
+
+[<Fact>]
+let ``vertical point forecast window parses atmospheric profiles through the final hour`` () = task {
+    let startUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
+    let endUtc = startUtc.AddDays 9.0
+    let body = nineDayVerticalBody startUtc endUtc
+    use handler = new Handler(fun request _ ->
+        let query = Uri.UnescapeDataString(request.RequestUri.Query)
+        Assert.Contains("start_hour=2026-10-20T21:00", query)
+        Assert.Contains("end_hour=2026-10-29T21:00", query)
+        Assert.Contains("geopotential_height_500hPa", query)
+        Task.FromResult(jsonResponse body))
+    use client = new HttpClient(handler)
+    let endpoints = samples |> List.map (fun value -> { value with ArrivalUtc = startUtc; TerrainElevation = Some(20.0<m>) })
+    let provider = OpenMeteoWeatherProvider(client, Options.Create(WeatherApiOptions())) :> IWeatherVerticalWindowProvider
+    let! result = provider.GetVerticalWindow(endpoints, startUtc, endUtc, CancellationToken.None)
+    let series = unwrap result
+    Assert.Equal(2, series.Length)
+    for location in series do
+        Assert.Equal(startUtc, (first location.Hours).TimeUtc)
+        Assert.Equal(endUtc, (location.Hours |> List.last).TimeUtc)
+        Assert.Contains((first location.Hours).Levels, fun level -> level.PressureHpa = 500 && level.TemperatureC.IsSome && level.RelativeHumidityPercent.IsSome)
+}
+
+[<Fact>]
+let ``vertical point forecast window preserves partial provider coverage`` () = task {
+    let startUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
+    let requestedEnd = startUtc.AddDays 9.0
+    let availableEnd = startUtc.AddDays 2.0
+    let body = nineDayVerticalBody startUtc availableEnd
+    use handler = new Handler(fun _ _ -> Task.FromResult(jsonResponse body))
+    use client = new HttpClient(handler)
+    let endpoints = samples |> List.map (fun value -> { value with ArrivalUtc = startUtc; TerrainElevation = Some(20.0<m>) })
+    let provider = OpenMeteoWeatherProvider(client, Options.Create(WeatherApiOptions())) :> IWeatherVerticalWindowProvider
+    let! result = provider.GetVerticalWindow(endpoints, startUtc, requestedEnd, CancellationToken.None)
+    let series = unwrap result
+    Assert.Equal(2, series.Length)
+    Assert.Equal(availableEnd, (series |> first).Hours |> List.last |> _.TimeUtc)
 }
 
 [<Fact>]

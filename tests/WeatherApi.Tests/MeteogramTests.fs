@@ -193,6 +193,46 @@ let ``point meteograms cover nine days and destination marks estimated arrival``
     Assert.Equal("656", marker.Attribute(XName.Get "y2").Value)
     Assert.Equal(destinationPoint.ArrivalUtc.Value.ToString("O"), marker.Attribute(XName.Get "data-arrival-utc").Value)
     Assert.Contains(descendants "text" destinationDocument, fun node -> node.Value = "Destination location · nine-day weather forecast")
+    for document in [startDocument; destinationDocument] do
+        Assert.DoesNotContain(descendants "text" document, fun node -> node.Value = "Terrain")
+        let surfaceFrames =
+            descendants "rect" document
+            |> Array.filter (fun node ->
+                node.Attribute(XName.Get "stroke") |> Option.ofObj |> Option.exists (fun value -> value.Value = "#bbc6d4")
+                && node.Attribute(XName.Get "height") |> Option.ofObj |> Option.exists (fun value -> value.Value = "112"))
+        Assert.Equal(3, surfaceFrames.Length)
+
+[<Fact>]
+let ``endpoint meteograms include atmospheric plots and extend destination arrival marker`` () =
+    let profile = [
+        { Altitude = 500.0<m>; PressureHpa = Some 954.0; TemperatureC = Some -5.0; RelativeHumidityPercent = Some 90.0
+          WindSpeed = Some 4.0<m/s>; WindDirectionDegrees = Some 180.0; CloudCoverPercent = Some 50.0 }
+        { Altitude = 1000.0<m>; PressureHpa = Some 900.0; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 50.0
+          WindSpeed = Some 5.0<m/s>; WindDirectionDegrees = Some 190.0; CloudCoverPercent = Some 60.0 }
+    ]
+    let pointSamples = [
+        { sample 0 with VerticalProfile = Some profile }
+        { sample 1 with VerticalProfile = Some profile }
+    ]
+    let value = forecast [sample 0; sample 1]
+    let value = { value with Metadata = { value.Metadata with VerticalProfileHeightReference = Some Vertical.heightReference } }
+    let startPoint = { value.StartPointForecast with Samples = pointSamples }
+    let destinationPoint = { value.DestinationPointForecast with Samples = pointSamples; ArrivalUtc = Some(departure.AddDays 4.5) }
+    let startDocument = Meteogram.renderPoint "Start" value startPoint None |> XDocument.Parse
+    let destinationDocument = Meteogram.renderPoint "Destination" value destinationPoint destinationPoint.ArrivalUtc |> XDocument.Parse
+    for document in [startDocument; destinationDocument] do
+        Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmosphere")
+        Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "temperatureContour"))
+        Assert.Contains(descendants "rect" document, fun node ->
+            node.Attribute(XName.Get "height") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "448")
+            && node.Attribute(XName.Get "stroke") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "#bbc6d4"))
+    let arrival =
+        descendants "line" destinationDocument
+        |> Array.find (fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "destination-arrival"))
+    Assert.Equal("992", arrival.Attribute(XName.Get "y2").Value)
+    Assert.DoesNotContain(descendants "text" destinationDocument, fun node -> node.Value = "Terrain")
+    Assert.DoesNotContain(descendants "line" destinationDocument, fun node ->
+        node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "terrainHeight"))
 
 [<Fact>]
 let ``point meteogram does not clamp arrivals outside its window`` () =
@@ -279,8 +319,8 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
         |> Array.find (fun node ->
             node.Attribute(XName.Get "stroke") |> Option.ofObj |> Option.exists (fun value -> value.Value = "#bbc6d4")
             && node.Attribute(XName.Get "fill") |> Option.ofObj |> Option.exists (fun value -> value.Value = "#ffffff")
-            && node.Attribute(XName.Get "height").Value = "224")
-    Assert.Equal("224", atmosphericPlot.Attribute(XName.Get "height").Value)
+            && node.Attribute(XName.Get "height").Value = "448")
+    Assert.Equal("448", atmosphericPlot.Attribute(XName.Get "height").Value)
     let tickY pressure =
         descendants "text" document
         |> Array.find (fun node ->

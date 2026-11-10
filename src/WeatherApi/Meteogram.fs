@@ -13,8 +13,7 @@ module Meteogram =
     let private panelHeight = 112.0
     let private panelGap = 22.0
     let private panelTop = 142.0
-    let private surfacePanelCount = 4
-    let private verticalPanelHeight = panelHeight * 2.0
+    let private verticalPanelHeight = panelHeight * 4.0
 
     let private attribute (name: string) (value: string) = XAttribute(XName.Get name, value)
     let private element name attributes children =
@@ -443,8 +442,8 @@ module Meteogram =
             let polygonPoints = String.concat " " (coordinates @ baseline)
             [element "polygon" [attr "points" polygonPoints; attr "fill" "#b8a58a"; attr "fill-opacity" "0.78"; attr "data-series" "terrainMask"] []]
 
-    let private verticalPanel (samples: ForecastSample array) (hasProfileData: bool) =
-        let top = panelY surfacePanelCount
+    let private verticalPanel panelIndex (samples: ForecastSample array) (hasProfileData: bool) =
+        let top = panelY panelIndex
         let bottom = top + verticalPanelHeight
         let temperatures =
             contourLines samples top "temperatureContour" _.TemperatureC
@@ -494,6 +493,7 @@ module Meteogram =
         HeaderDetail: string
         AxisLabelKind: string
         FormatAxisLabel: ForecastSample -> string
+        IncludeTerrain: bool
         IncludeAtmosphere: bool
         ArrivalUtc: DateTimeOffset option
         ArrivalWindow: ChartWindow option
@@ -506,6 +506,7 @@ module Meteogram =
             let departure = samples |> Array.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)) |> Option.defaultValue "unavailable"
             $"Departure: {departure}    Average speed: {averageSpeed forecast} km/h    Time zone: UTC"
         AxisLabelKind = "arrival-distance"
+        IncludeTerrain = true
         FormatAxisLabel = fun sample ->
             let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
             let time = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
@@ -515,27 +516,27 @@ module Meteogram =
         ArrivalWindow = None
     }
 
-    let private pointChartOptions (name: string) (pointForecast: PointForecast) arrivalUtc = {
+    let private pointChartOptions (name: string) (forecast: Forecast) (pointForecast: PointForecast) arrivalUtc = {
         Title = $"{name} location · nine-day weather forecast"
-        Description = $"Nine-day surface weather forecast for the {name.ToLowerInvariant()} route endpoint. Times are UTC."
+        Description = $"Nine-day surface weather forecast for the {name.ToLowerInvariant()} route endpoint, with an atmospheric profile when available. Times are UTC."
         HeaderDetail =
             let start = pointForecast.StartUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             let finish = pointForecast.EndUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             $"Window: {start}–{finish} UTC"
         AxisLabelKind = "forecast-time"
+        IncludeTerrain = false
         FormatAxisLabel = fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
-        IncludeAtmosphere = false
+        IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
         ArrivalUtc = arrivalUtc
         ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
     }
 
-    let private arrivalElements options =
+    let private arrivalElements options finalPanelBottom =
         match options.ArrivalUtc, options.ArrivalWindow with
         | Some arrival, Some window when arrival >= window.StartUtc && arrival <= window.EndUtc && window.EndUtc > window.StartUtc ->
             let ratio = (arrival.ToUniversalTime() - window.StartUtc).TotalSeconds / (window.EndUtc - window.StartUtc).TotalSeconds
             let x = plotLeft + ratio * plotWidth
-            let bottom = panelY (surfacePanelCount - 1) + panelHeight
-            [ line x panelTop x bottom "#c24132" 2.5
+            [ line x panelTop x finalPanelBottom "#c24132" 2.5
                 [attr "stroke-dasharray" "7 5"; attr "data-series" "destination-arrival"; attr "data-arrival-utc" (arrival.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))]
               label (min (plotRight - 5.0) (x + 6.0)) (panelTop + 14.0) "Arrival" "#c24132" 11.0
                 [attr "data-series" "destination-arrival-label"] ]
@@ -548,12 +549,15 @@ module Meteogram =
         let ticks = timeTicks samples options.FormatAxisLabel
         let verticalDataAvailable = samples |> Array.exists (fun sample -> sample.VerticalProfile.IsSome)
         let verticalRequested = options.IncludeAtmosphere || verticalDataAvailable
+        let surfacePanels =
+            [temperaturePanel samples; precipitationPanel samples; windPanel samples]
+            @ (if options.IncludeTerrain then [elevationPanel samples] else [])
         let panels =
-            [temperaturePanel samples; precipitationPanel samples; windPanel samples; elevationPanel samples]
-            @ (if verticalRequested then [verticalPanel samples verticalDataAvailable] else [])
+            surfacePanels
+            @ (if verticalRequested then [verticalPanel surfacePanels.Length samples verticalDataAvailable] else [])
         let finalPanelBottom =
-            if verticalRequested then panelY surfacePanelCount + verticalPanelHeight
-            else panelY (surfacePanelCount - 1) + panelHeight
+            if verticalRequested then panelY surfacePanels.Length + verticalPanelHeight
+            else panelY (surfacePanels.Length - 1) + panelHeight
         let tickLabels =
             ticks
             |> List.collect (fun (index, value) ->
@@ -591,7 +595,7 @@ module Meteogram =
                      ])
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)
-              yield! (arrivalElements options |> List.map box)
+              yield! (arrivalElements options finalPanelBottom |> List.map box)
               box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])
               if verticalRequested then
                   box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
@@ -613,8 +617,8 @@ module Meteogram =
         let document = XDocument(svgRoot forecast samples (routeChartOptions forecast samples))
         document.ToString(SaveOptions.DisableFormatting)
 
-    /// Renders the nine-day surface forecast for one route endpoint.
+    /// Renders the nine-day forecast and optional atmospheric profile for one route endpoint.
     let renderPoint (name: string) (forecast: Forecast) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) =
         let samples = pointForecast.Samples |> List.toArray
-        let options = pointChartOptions name pointForecast arrivalUtc
+        let options = pointChartOptions name forecast pointForecast arrivalUtc
         XDocument(svgRoot forecast samples options).ToString(SaveOptions.DisableFormatting)
