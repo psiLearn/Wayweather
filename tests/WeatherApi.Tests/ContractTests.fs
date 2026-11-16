@@ -123,7 +123,7 @@ let ``host selects ECMWF Open Data when configured`` () = task {
     let app = WeatherApi.Program.createApp [| "--WeatherApi:WeatherService"; "EcmwfOpenData" |]
     use lifetime = app :> IAsyncDisposable
     let selected = app.Services.GetRequiredService<Weather.IWeatherProvider>()
-    Assert.IsType<EcmwfOpenData.EcmwfOpenDataWeatherProvider>(selected) |> ignore
+    Assert.IsType<Weather.VerticalFallbackWeatherProvider>(selected) |> ignore
     return ()
 }
 
@@ -132,8 +132,31 @@ let ``Open-Meteo with request-scoped ECMWF failover is the default`` () = task {
     let app = WeatherApi.Program.createApp [||]
     use lifetime = app :> IAsyncDisposable
     let selected = app.Services.GetRequiredService<Weather.IWeatherProvider>()
-    Assert.IsType<Weather.EcmwfFallbackWeatherProvider>(selected) |> ignore
+    Assert.IsType<Weather.VerticalFallbackWeatherProvider>(selected) |> ignore
     Assert.True(app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value.EcmwfFallbackEnabled)
+    Assert.True(app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value.NoaaGfsEnabled)
+    Assert.True(app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value.DwdIconFallbackEnabled)
+    Assert.True(app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value.EcmwfVerticalFallbackEnabled)
+    return ()
+}
+
+[<Fact>]
+let ``DWD ICON atmospheric fallback can be disabled`` () = task {
+    let app = WeatherApi.Program.createApp [| "--WeatherApi:DwdIconFallbackEnabled"; "false" |]
+    use lifetime = app :> IAsyncDisposable
+    let options = app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+    Assert.False(options.DwdIconFallbackEnabled)
+    Assert.IsType<Weather.VerticalFallbackWeatherProvider>(app.Services.GetRequiredService<Weather.IWeatherProvider>()) |> ignore
+    return ()
+}
+
+[<Fact>]
+let ``direct ECMWF atmospheric fallback can be disabled`` () = task {
+    let app = WeatherApi.Program.createApp [| "--WeatherApi:EcmwfVerticalFallbackEnabled"; "false" |]
+    use lifetime = app :> IAsyncDisposable
+    let options = app.Services.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+    Assert.False(options.EcmwfVerticalFallbackEnabled)
+    Assert.IsType<Weather.VerticalFallbackWeatherProvider>(app.Services.GetRequiredService<Weather.IWeatherProvider>()) |> ignore
     return ()
 }
 
@@ -142,7 +165,7 @@ let ``ECMWF failover can be disabled in configuration`` () = task {
     let app = WeatherApi.Program.createApp [| "--WeatherApi:EcmwfFallbackEnabled"; "false" |]
     use lifetime = app :> IAsyncDisposable
     let selected = app.Services.GetRequiredService<Weather.IWeatherProvider>()
-    Assert.IsType<Weather.OpenMeteoWeatherProvider>(selected) |> ignore
+    Assert.IsType<Weather.VerticalFallbackWeatherProvider>(selected) |> ignore
     return ()
 }
 

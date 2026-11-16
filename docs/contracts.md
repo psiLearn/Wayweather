@@ -57,7 +57,11 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | WeatherModel | gfs_global | Nonempty model selector |
 | WeatherService | OpenMeteo | `OpenMeteo` or `EcmwfOpenData`; selects the weather provider for the API process |
 | EcmwfFallbackEnabled | true | When enabled with `WeatherService=OpenMeteo`, switch the current forecast request to ECMWF after an upstream unavailable/timeout failure. |
+| EcmwfVerticalFallbackEnabled | true | After NOAA and DWD, try direct ECMWF IFS pressure-level GRIB data if atmospheric coverage is still unavailable. This does not change the surface provider. |
 | EcmwfOpenDataBaseUrl | https://data.ecmwf.int/ecpds/home/opendata | Absolute HTTPS root URL without query, fragment, or embedded user credentials |
+| NoaaGfsEnabled | true | Try direct NOAA GFS pressure-level GRIB data if the primary atmospheric provider fails, has no coverage, or returns no usable profile. This fallback does not change the surface provider. |
+| NoaaGfsFilterUrl | https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl | Absolute HTTPS NOAA NOMADS GRIB filter URL |
+| DwdIconFallbackEnabled | true | After NOAA, try the DWD ICON Seamless model through the configured Open-Meteo forecast endpoint if atmospheric data are still unavailable. It does not change the surface provider. |
 | ApiKey | empty | Optional; provide through secrets/environment configuration |
 | ElevationBatchSize | 100 | 1–100 |
 | ForecastBatchSize | 2 | Positive; conservatively matches verified batching |

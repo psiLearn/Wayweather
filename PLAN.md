@@ -274,6 +274,17 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 **Done when:** a new user can draw an ordered route, enter departure time and constant speed, request a forecast, and view its meteogram in a responsive, accessible web app with working light and dark themes. Automated tests cover the client contract and the end-to-end browser flow without live weather-provider calls.
 
+### Step 14 — Add independent atmospheric-profile fallbacks
+
+- [x] Keep atmospheric provider selection independent of surface-weather selection and preserve the existing surface ECMWF failover behavior.
+- [x] Try direct NOAA GFS GRIB2, DWD ICON Seamless through the configured Open-Meteo endpoint, then direct ECMWF IFS Open Data when earlier atmospheric sources fail or lack usable time coverage.
+- [x] Use bounded reads, existing concurrency/cache controls, cancellation, explicit provider attribution, and no temporal extrapolation.
+- [x] Add deterministic tests for pressure-level parsing, provider order, fallback coverage, and ECMWF index/range handling; capture representative NOAA, DWD, and ECMWF fields for decoder verification.
+- [x] Document provider dependencies, limitations, attribution, and configuration; disable native-libaec-dependent ECMWF fallbacks in the Raspberry Pi Compose setup.
+- [x] Run the Release test suite and validate the live ECMWF pressure-level field capture.
+
+**Done when:** an unavailable or incomplete atmospheric source can fall back across different forecast models and services without changing surface-weather selection.
+
 Recent client refinements:
 
 - [x] Request exactly 91 evenly spaced route weather samples, including endpoints, so the meteogram time/distance axis uses a constant point count with fewer provider coordinates.

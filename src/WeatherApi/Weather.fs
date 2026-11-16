@@ -45,9 +45,17 @@ module Weather =
     type VerticalSeries = private {
         RouteSample: TimedSample
         Values: HourlyVerticalWeather list
+        SourceAttribution: string list
     } with
         member this.Sample = this.RouteSample
         member this.Hours = this.Values
+        member this.Attribution = this.SourceAttribution
+
+    let createVerticalSeries sample hours attribution =
+        let times = hours |> List.map _.TimeUtc
+        if times.IsEmpty || (times |> List.pairwise |> List.exists (fun (previous, next) -> previous >= next)) then
+            Error(ProviderUnavailable "Atmospheric provider returned an empty or unordered time series.")
+        else Ok { RouteSample = sample; Values = hours; SourceAttribution = attribution }
 
     type IWeatherProvider =
         abstract GetSurface: TimedSample list * CancellationToken -> Task<Result<SurfaceSeries list, AppError>>
@@ -82,7 +90,7 @@ module Weather =
                     (fun () -> primary.GetSurfaceWindow(samples, start, finish, ct))
                     (fun () -> fallback.GetSurfaceWindow(samples, start, finish, ct))
             member _.GetVertical(samples, ct) =
-                invoke (fun () -> primary.GetVertical(samples, ct)) (fun () -> fallback.GetVertical(samples, ct))
+                primary.GetVertical(samples, ct)
 
         interface IWeatherVerticalWindowProvider with
             member _.GetVerticalWindow(samples, start, finish, ct) =
@@ -90,10 +98,106 @@ module Weather =
                     match provider with
                     | :? IWeatherVerticalWindowProvider as windowProvider -> windowProvider.GetVerticalWindow(samples, start, finish, ct)
                     | _ -> Task.FromResult(Error(ProviderUnavailable "Weather provider does not supply vertical forecast windows."))
-                invoke (fun () -> getWindow primary) (fun () -> getWindow fallback)
+                getWindow primary
 
         interface IWeatherProviderSelection with
             member _.IsUsingEcmwfFallback = Threading.Volatile.Read(&fallbackSelected) = 1
+
+    /// Keeps atmospheric failover independent from the selected surface-weather provider.
+    type VerticalFallbackWeatherProvider(primary: IWeatherProvider, fallbacks: IWeatherProvider list) =
+        let isRecoverable = function
+            | ProviderUnavailable _ | ProviderTimeout _ | MissingCoverage _ -> true
+            | _ -> false
+
+        let providers: IWeatherProvider list = primary :: fallbacks
+
+        let hasUsableProfile (samples: TimedSample list) (series: VerticalSeries list) =
+            samples.Length = series.Length
+            && List.map (fun (item: VerticalSeries) -> item.Sample) series = samples
+            && (series
+                |> List.forall (fun (item: VerticalSeries) ->
+                    item.Hours
+                    |> List.exists (fun hour ->
+                        hour.Levels
+                        |> List.exists (fun level -> level.TemperatureC.IsSome && level.GeopotentialHeightM.IsSome))))
+
+        let usableTimes (item: VerticalSeries) =
+            item.Hours
+            |> List.choose (fun hour ->
+                if hour.Levels |> List.exists (fun level -> level.TemperatureC.IsSome && level.GeopotentialHeightM.IsSome) then
+                    Some hour.TimeUtc
+                else None)
+
+        let hasArrivalCoverage (samples: TimedSample list) (series: VerticalSeries list) =
+            List.zip samples series
+            |> List.forall (fun ((sample: TimedSample), (item: VerticalSeries)) ->
+                let times = usableTimes item
+                let before = times |> List.filter (fun time -> time <= sample.ArrivalUtc) |> List.tryLast
+                let after = times |> List.tryFind (fun time -> time >= sample.ArrivalUtc)
+                before.IsSome && after.IsSome)
+
+        let windowCoverageSpan (start: DateTimeOffset) (finish: DateTimeOffset) (series: VerticalSeries list) =
+            let spans =
+                series
+                |> List.map (fun (item: VerticalSeries) ->
+                    match usableTimes item |> List.tryHead, usableTimes item |> List.tryLast with
+                    | Some first, Some last ->
+                        let coveredStart = max start first
+                        let coveredEnd = min finish last
+                        max TimeSpan.Zero (coveredEnd - coveredStart)
+                    | _ -> TimeSpan.Zero)
+            match spans with [] -> TimeSpan.Zero | _ -> List.min spans
+
+        let rec tryVertical (samples: TimedSample list) (ct: CancellationToken) (remaining: IWeatherProvider list) (lastFailure: AppError option) = task {
+            match remaining with
+            | [] -> return Error(defaultArg lastFailure (ProviderUnavailable "No atmospheric fallback provider is configured."))
+            | provider :: rest ->
+                match! provider.GetVertical(samples, ct) with
+                | Ok values when hasUsableProfile samples values && hasArrivalCoverage samples values -> return Ok values
+                | Ok _ -> return! tryVertical samples ct rest (Some(MissingCoverage "Atmospheric provider does not bracket every requested arrival."))
+                | Error issue when isRecoverable issue -> return! tryVertical samples ct rest (Some issue)
+                | Error issue -> return Error issue
+        }
+
+        let rec tryVerticalWindow (samples: TimedSample list) (start: DateTimeOffset) (finish: DateTimeOffset) (ct: CancellationToken)
+            (remaining: IWeatherProvider list) (lastFailure: AppError option) (bestPartial: (TimeSpan * VerticalSeries list) option) = task {
+            match remaining with
+            | [] ->
+                match bestPartial with
+                | Some(_, values) -> return Ok values
+                | None -> return Error(defaultArg lastFailure (ProviderUnavailable "No atmospheric fallback provider is configured."))
+            | provider :: rest ->
+                match provider with
+                | :? IWeatherVerticalWindowProvider as windowProvider ->
+                    match! windowProvider.GetVerticalWindow(samples, start, finish, ct) with
+                    | Ok values when hasUsableProfile samples values ->
+                        let span = windowCoverageSpan start finish values
+                        if span >= finish - start then return Ok values
+                        else
+                            let best =
+                                match bestPartial with
+                                | Some(previousSpan, _) when previousSpan >= span -> bestPartial
+                                | _ -> Some(span, values)
+                            return! tryVerticalWindow samples start finish ct rest lastFailure best
+                    | Ok _ -> return! tryVerticalWindow samples start finish ct rest (Some(MissingCoverage "Atmospheric provider returned no usable temperature profile.")) bestPartial
+                    | Error issue when isRecoverable issue -> return! tryVerticalWindow samples start finish ct rest (Some issue) bestPartial
+                    | Error issue -> return Error issue
+                | _ -> return! tryVerticalWindow samples start finish ct rest lastFailure bestPartial
+        }
+
+        interface IWeatherProvider with
+            member _.GetSurface(samples, ct) = primary.GetSurface(samples, ct)
+            member _.GetSurfaceWindow(samples, start, finish, ct) = primary.GetSurfaceWindow(samples, start, finish, ct)
+            member _.GetVertical(samples, ct) = tryVertical samples ct providers None
+
+        interface IWeatherVerticalWindowProvider with
+            member _.GetVerticalWindow(samples, start, finish, ct) = tryVerticalWindow samples start finish ct providers None None
+
+        interface IWeatherProviderSelection with
+            member _.IsUsingEcmwfFallback =
+                match primary with
+                | :? IWeatherProviderSelection as selection -> selection.IsUsingEcmwfFallback
+                | _ -> false
 
     [<CLIMutable>]
     type LocationDto = {
@@ -302,7 +406,13 @@ module Weather =
                       WindDirectionDegrees = value (key "wind_direction")
                       CloudCoverPercent = value (key "cloud_cover") }) }) times rows
 
-    let private parseVerticalLocation index sample dto =
+    let private atmosphericAttribution model =
+        match model with
+        | "gfs_global" -> ["Open-Meteo"; "NOAA GFS"]
+        | "dwd_icon_seamless" -> ["Open-Meteo"; "DWD ICON Seamless"]
+        | _ -> ["Open-Meteo"; model]
+
+    let private parseVerticalLocation model index sample dto =
         if isNull (box dto) || not dto.latitude.HasValue || not dto.longitude.HasValue
            || not (Double.IsFinite dto.latitude.Value && Double.IsFinite dto.longitude.Value)
            || abs dto.latitude.Value > 90.0 || abs dto.longitude.Value > 180.0
@@ -313,9 +423,9 @@ module Weather =
             |> Result.bind (fun times ->
                 verticalFields |> traverse (parseVerticalColumn times.Length dto)
                 |> Result.map (makeVerticalHours times)
-                |> Result.map (fun hours -> { RouteSample = sample; Values = hours }))
+                |> Result.map (fun hours -> { RouteSample = sample; Values = hours; SourceAttribution = atmosphericAttribution model }))
 
-    let private parseVerticalResponse (samples: TimedSample list) body =
+    let private parseVerticalResponse model (samples: TimedSample list) body =
         try
             use document = JsonDocument.Parse(body: string)
             let locations =
@@ -328,7 +438,7 @@ module Weather =
                 List.zip samples locations |> List.indexed
                 |> traverse (fun (index, (sample, json)) ->
                     let dto = JsonSerializer.Deserialize<LocationDto>(json.GetRawText())
-                    parseVerticalLocation index sample dto)
+                    parseVerticalLocation model index sample dto)
         with :? JsonException -> bad "Malformed vertical JSON or incompatible property type."
 
     let private parseResponse model (samples: TimedSample list) body =
@@ -384,13 +494,13 @@ module Weather =
     let private overlapsVerticalWindow start finish (hours: HourlyVerticalWeather list) =
         hours |> List.exists (fun hour -> hour.TimeUtc >= start && hour.TimeUtc <= finish)
 
-    let private requestUri (options: WeatherApiOptions) requestedFields batch =
+    let private requestUri (options: WeatherApiOptions) model requestedFields batch =
         let numbers (select: TimedSample -> float) = batch.Samples |> List.map (fun sample -> (select sample).ToString("R", CultureInfo.InvariantCulture)) |> String.concat ","
         let elevations = batch.Samples |> List.choose _.TerrainElevation
         let parameters = [
             "latitude", numbers (fun sample -> sample.Position.Latitude)
             "longitude", numbers (fun sample -> sample.Position.Longitude)
-            "models", options.WeatherModel
+            "models", model
             "hourly", String.concat "," requestedFields
             "timezone", "UTC"
             "temperature_unit", "celsius"
@@ -406,14 +516,19 @@ module Weather =
         builder.Query <- parameters |> List.map (fun (key, value) -> key + "=" + Uri.EscapeDataString value) |> String.concat "&"
         builder.Uri
 
-    type OpenMeteoWeatherProvider(client: HttpClient, configured: IOptions<WeatherApiOptions>, sharedGate: UpstreamGate, sharedCache: BoundedAsyncCache<Result<string, AppError>>) =
+    type OpenMeteoWeatherProvider(
+        client: HttpClient,
+        configured: IOptions<WeatherApiOptions>,
+        sharedGate: UpstreamGate,
+        sharedCache: BoundedAsyncCache<Result<string, AppError>>,
+        model: string) =
         let options = configured.Value
         let activeGate = sharedGate
         let activeCache = sharedCache
         let fetchBatch requestedFields parse batch (ct: CancellationToken) = task {
-            let uri = requestUri options requestedFields batch
+            let uri = requestUri options model requestedFields batch
             let cacheKey =
-                String.concat "|" ["weather"; options.WeatherModel; String.concat "," requestedFields; uri.AbsoluteUri]
+                String.concat "|" ["weather"; model; String.concat "," requestedFields; uri.AbsoluteUri]
             let! cached: CacheValue<Result<string, AppError>> =
                 activeCache.GetOrAdd(cacheKey, ct, fun token -> task {
                     try
@@ -453,7 +568,11 @@ module Weather =
         new(client, configured) =
             OpenMeteoWeatherProvider(client, configured,
                 UpstreamGate configured.Value.MaxConcurrency,
-                BoundedAsyncCache<Result<string, AppError>>(configured.Value.MaxStoredResults, TimeSpan.FromMinutes(float configured.Value.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk))
+                BoundedAsyncCache<Result<string, AppError>>(configured.Value.MaxStoredResults, TimeSpan.FromMinutes(float configured.Value.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk),
+                configured.Value.WeatherModel)
+
+        new(client, configured, sharedGate, sharedCache) =
+            OpenMeteoWeatherProvider(client, configured, sharedGate, sharedCache, configured.Value.WeatherModel)
 
         interface IWeatherProvider with
             member _.GetSurface(samples, ct) = task {
@@ -468,7 +587,7 @@ module Weather =
                 else
                     match samples |> List.chunkBySize options.ForecastBatchSize |> traverse prepareBatch with
                     | Error issue -> return Error issue
-                    | Ok batches -> return! fetchAll fields (parseResponse options.WeatherModel) batches ct []
+                    | Ok batches -> return! fetchAll fields (parseResponse model) batches ct []
             }
             member _.GetSurfaceWindow(samples, start, finish, ct) = task {
                 ct.ThrowIfCancellationRequested()
@@ -484,7 +603,7 @@ module Weather =
                     match prepareWindowBatches options samples start finish with
                     | Error issue -> return Error issue
                     | Ok batches ->
-                        match! fetchAll fields (parseResponse options.WeatherModel) batches ct [] with
+                        match! fetchAll fields (parseResponse model) batches ct [] with
                         | Error issue -> return Error issue
                         | Ok series ->
                             let startUtc = floorHour start
@@ -506,7 +625,7 @@ module Weather =
                 else
                     match samples |> List.chunkBySize options.ForecastBatchSize |> traverse prepareBatch with
                     | Error issue -> return Error issue
-                    | Ok batches -> return! fetchAll verticalFields parseVerticalResponse batches ct []
+                    | Ok batches -> return! fetchAll verticalFields (parseVerticalResponse model) batches ct []
             }
 
         interface IWeatherVerticalWindowProvider with
@@ -524,7 +643,7 @@ module Weather =
                     match prepareWindowBatches options samples start finish with
                     | Error issue -> return Error issue
                     | Ok batches ->
-                        match! fetchAll verticalFields parseVerticalResponse batches ct [] with
+                        match! fetchAll verticalFields (parseVerticalResponse model) batches ct [] with
                         | Error issue -> return Error issue
                         | Ok series ->
                             let startUtc = floorHour start

@@ -179,7 +179,11 @@ module ForecastService =
                             ElevationSource = elevation.Dataset
                             HeightReference = elevation.VerticalReference
                             VerticalProfileHeightReference = if verticalRequested then Some Vertical.heightReference else None
-                            Attribution = List.distinct (elevation.Attribution @ source.Attribution)
+                            Attribution =
+                                List.distinct (
+                                    elevation.Attribution
+                                    @ source.Attribution
+                                    @ (vertical |> Option.defaultValue [] |> List.collect _.Attribution))
                         }
                         ExpiresAtUtc = env.Clock.UtcNow.AddMinutes(float options.ResultTtlMinutes)
                         StartPointForecast = startPointForecast

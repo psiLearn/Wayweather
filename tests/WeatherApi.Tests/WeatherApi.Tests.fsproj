@@ -12,6 +12,7 @@
     <Compile Include="WeatherTests.fs" />
     <Compile Include="Grib2Tests.fs" />
     <Compile Include="EcmwfOpenDataTests.fs" />
+    <Compile Include="NoaaGfsTests.fs" />
     <Compile Include="VerticalTests.fs" />
     <Compile Include="InterpolationTests.fs" />
     <Compile Include="ForecastServiceTests.fs" />
@@ -34,7 +35,9 @@
     <ProjectReference Include="..\..\src\WeatherApi\WeatherApi.fsproj" />
     <None Include="Fixtures/surface.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures/pressure-levels.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures/dwd-icon-*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures/ecmwf-*.grib2" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures/noaa-gfs-subregion.grib2" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\openapi.json" Link="docs\openapi.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -344,7 +344,7 @@ module Meteogram =
                     Some(exp (log lowPressure + (log highPressure - log lowPressure) * fraction))
             | _ -> None)
 
-    let private contourLines samples top seriesName select targets colorFor width dash =
+    let private contourLines samples top seriesName select targets colorFor width dash labelSuffix =
         let extraAttributes target =
             [attr "data-series" seriesName; attr "data-value" (formatted target)]
             @ (if String.IsNullOrEmpty dash then [] else [attr "stroke-dasharray" dash])
@@ -357,13 +357,26 @@ module Meteogram =
                     |> Option.defaultValue []
                     |> pressureCrossing target select
                     |> Option.map (fun pressure -> xPosition samples sampleIndex, pressure))
-            points
-            |> Array.pairwise
-            |> Array.choose (fun (left, right) ->
-                match left, right with
-                | Some(x1, p1), Some(x2, p2) ->
-                    Some(line x1 (pressurePosition top p1) x2 (pressurePosition top p2) (colorFor target) width (extraAttributes target))
-                | _ -> None)
+            let segments =
+                points
+                |> Array.pairwise
+                |> Array.choose (fun (left, right) ->
+                    match left, right with
+                    | Some(x1, p1), Some(x2, p2) ->
+                        Some(line x1 (pressurePosition top p1) x2 (pressurePosition top p2) (colorFor target) width (extraAttributes target))
+                    | _ -> None)
+            let labelNode =
+                labelSuffix
+                |> Option.bind (fun suffix ->
+                    points
+                    |> Array.tryItem (points.Length / 2)
+                    |> Option.flatten
+                    |> Option.orElseWith (fun () -> points |> Array.tryPick id)
+                    |> Option.map (fun (x, pressure) ->
+                        label (x + 4.0) (pressurePosition top pressure - 4.0) ($"{formatted target}{suffix}") "#263548" 10.0
+                            [attr "data-series" (seriesName + "Label"); attr "data-value" (formatted target)
+                             attr "paint-order" "stroke"; attr "stroke" "#ffffff"; attr "stroke-width" "3"]))
+            Array.append segments (labelNode |> Option.toArray)
             |> Array.toList)
 
     let private humidityCells samples top bottom =
@@ -447,10 +460,10 @@ module Meteogram =
         let bottom = top + verticalPanelHeight
         let temperatures =
             contourLines samples top "temperatureContour" _.TemperatureC
-                [-30.0; -20.0; -10.0; 0.0; 10.0; 20.0; 30.0] temperatureColor 1.5 ""
+                [-30.0; -20.0; -10.0; 0.0; 10.0; 20.0; 30.0] temperatureColor 1.5 "" (Some "°C")
         let humidities =
             contourLines samples top "humidityContour" _.RelativeHumidityPercent
-                [20.0; 40.0; 60.0; 80.0] humidityColor 1.5 "3 2"
+                [20.0; 40.0; 60.0; 80.0] (fun _ -> "#D1D5DB") 1.0 "3 2" None
         let humidity = humidityCells samples top bottom
         let heights = heightContours samples top
         let terrain = terrainPoints samples top

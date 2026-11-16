@@ -156,11 +156,13 @@ module Grib2 =
     let private parameterDescription discipline category number =
         match discipline, category, number with
         | 0, 0, 0 -> "Temperature", "K"
+        | 0, 1, 1 -> "Relative humidity", "%"
         | 0, 1, 8 -> "Total precipitation", "m"
         | 0, 1, 193 -> "Total precipitation", "m"
         | 0, 2, 2 -> "U component of wind", "m s-1"
         | 0, 2, 3 -> "V component of wind", "m s-1"
         | 0, 2, 22 -> "Wind speed of gusts", "m s-1"
+        | 0, 3, 5 -> "Geopotential height", "gpm"
         | _ -> $"Parameter {discipline}-{category}-{number}", ""
 
     let private decodeTemplate42 (data: byte array) =

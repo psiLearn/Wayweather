@@ -31,6 +31,7 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     builder.Services.AddSingleton<UpstreamGate>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
         UpstreamGate options.MaxConcurrency) |> ignore
+    builder.Services.AddSingleton<NoaaGfsRequestGate>() |> ignore
     builder.Services.AddSingleton<BoundedAsyncCache<Result<float<Domain.m> option list, Domain.AppError>>>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
         BoundedAsyncCache(options.MaxStoredResults, TimeSpan.FromMinutes(float options.ElevationCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
@@ -52,6 +53,7 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
             provider.GetRequiredService<BoundedAsyncCache<Result<float<Domain.m> option list, Domain.AppError>>>()) :> Elevation.IElevationProvider) |> ignore
     builder.Services.AddHttpClient<Weather.OpenMeteoWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     builder.Services.AddHttpClient<EcmwfOpenData.EcmwfOpenDataWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
+    builder.Services.AddHttpClient<NoaaGfs.NoaaGfsVerticalProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     builder.Services.AddTransient<Weather.IWeatherProvider>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>()
         let gate = provider.GetRequiredService<UpstreamGate>()
@@ -64,17 +66,40 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
                 gate,
                 provider.GetRequiredService<BoundedAsyncCache<Result<byte array, Domain.AppError>>>())
                 :> Weather.IWeatherProvider
-        match options.Value.WeatherService with
-        | "OpenMeteo" ->
-            let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
-            let primary = ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
-                gate,
-                provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider
-            if options.Value.EcmwfFallbackEnabled then Weather.EcmwfFallbackWeatherProvider(primary, ecmwf()) :> Weather.IWeatherProvider
-            else primary
-        | "EcmwfOpenData" ->
-            ecmwf ()
-        | service -> raise (InvalidOperationException($"Unsupported weather service selection: {service}."))) |> ignore
+        let selectedProvider =
+            match options.Value.WeatherService with
+            | "OpenMeteo" ->
+                let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+                let primary = ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
+                    gate,
+                    provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider
+                if options.Value.EcmwfFallbackEnabled then Weather.EcmwfFallbackWeatherProvider(primary, ecmwf()) :> Weather.IWeatherProvider
+                else primary
+            | "EcmwfOpenData" ->
+                ecmwf ()
+            | service -> raise (InvalidOperationException($"Unsupported weather service selection: {service}."))
+        let verticalFallbacks =
+            [ if options.Value.NoaaGfsEnabled then
+                  let client = clients.CreateClient(typeof<NoaaGfs.NoaaGfsVerticalProvider>.FullName)
+                  yield NoaaGfs.NoaaGfsVerticalProvider(
+                      client,
+                      options,
+                      gate,
+                      provider.GetRequiredService<BoundedAsyncCache<Result<byte array, Domain.AppError>>>(),
+                      provider.GetRequiredService<NoaaGfsRequestGate>())
+                      :> Weather.IWeatherProvider
+              if options.Value.DwdIconFallbackEnabled then
+                  let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+                  yield Weather.OpenMeteoWeatherProvider(
+                      client,
+                      options,
+                      gate,
+                      provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>(),
+                      "dwd_icon_seamless")
+                      :> Weather.IWeatherProvider
+              if options.Value.EcmwfVerticalFallbackEnabled && options.Value.WeatherService <> "EcmwfOpenData" then
+                  yield ecmwf () ]
+        Weather.VerticalFallbackWeatherProvider(selectedProvider, verticalFallbacks) :> Weather.IWeatherProvider) |> ignore
     builder.Services.AddSingleton<ForecastService.IClock, ForecastService.SystemClock>() |> ignore
     builder.Services.AddTransient<ForecastService.Environment>() |> ignore
     builder.Services.AddSingleton<IForecastStore>(fun provider ->

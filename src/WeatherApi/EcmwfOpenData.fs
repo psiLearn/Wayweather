@@ -42,6 +42,16 @@ module EcmwfOpenData =
         | true, value when value.ValueKind = JsonValueKind.String -> value.GetString() |> Option.ofObj
         | _ -> None
 
+    let private tryInt64OrString (element: JsonElement) (name: string) =
+        match element.TryGetProperty name with
+        | true, value when value.ValueKind = JsonValueKind.Number ->
+            match value.TryGetInt64() with true, number -> Some number | _ -> None
+        | true, value when value.ValueKind = JsonValueKind.String ->
+            match Int64.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture) with
+            | true, number -> Some number
+            | _ -> None
+        | _ -> None
+
     /// Reads ECMWF's JSON-lines index and returns the byte range for one named field.
     let parseIndex (parameter: string) (body: string) =
         if String.IsNullOrWhiteSpace body then Error(ProviderUnavailable "ECMWF returned an empty field index.")
@@ -58,6 +68,34 @@ module EcmwfOpenData =
                             matched, Some(ProviderUnavailable "ECMWF returned an invalid field index record.")
                         elif tryString record "param" = Some parameter
                            && (tryString record "levtype" |> Option.forall (fun level -> level = "sfc")) then
+                            match tryInt64 record "_offset", tryInt64 record "_length" with
+                            | Some offset, Some length when offset >= 0L && length > 0L && offset <= Int64.MaxValue - length ->
+                                Some { Offset = offset; Length = length }, None
+                            | _ -> matched, Some(ProviderUnavailable "ECMWF index contained an invalid byte range.")
+                        else matched, None
+                    with :? JsonException -> matched, Some(ProviderUnavailable "ECMWF returned a malformed field index.")
+            let matched, failure = records |> Array.fold readRecord (None, None)
+            match failure, matched with
+            | Some issue, _ -> Error issue
+            | None, range -> Ok range
+
+    /// Reads the JSON-lines index for a specific ECMWF pressure-level field.
+    let parsePressureIndex (parameter: string) (pressureHpa: int) (body: string) =
+        if String.IsNullOrWhiteSpace body then Error(ProviderUnavailable "ECMWF returned an empty field index.")
+        else
+            let records = body.Split([| '\n'; '\r' |], StringSplitOptions.RemoveEmptyEntries)
+            let readRecord (matched: ByteRange option, failure: AppError option) (line: string) =
+                match failure with
+                | Some _ -> matched, failure
+                | None ->
+                    try
+                        use document = JsonDocument.Parse line
+                        let record = document.RootElement
+                        if record.ValueKind <> JsonValueKind.Object then
+                            matched, Some(ProviderUnavailable "ECMWF returned an invalid field index record.")
+                        elif tryString record "param" = Some parameter
+                             && tryString record "levtype" = Some "pl"
+                             && tryInt64OrString record "levelist" = Some(int64 pressureHpa) then
                             match tryInt64 record "_offset", tryInt64 record "_length" with
                             | Some offset, Some length when offset >= 0L && length > 0L && offset <= Int64.MaxValue - length ->
                                 Some { Offset = offset; Length = length }, None
@@ -211,6 +249,59 @@ module EcmwfOpenData =
                 return! loadFields index run step parameters Map.empty ct
         }
 
+        let pressureLevels = [1000; 925; 850; 700; 500; 300]
+        let pressureParameters = ["t", "K"; "r", "%"; "gh", "gpm"; "u", "m s-1"; "v", "m s-1"]
+        let pressureUnitsMatch expected actual =
+            actual = expected
+            || (expected = "m s-1" && actual = "m/s")
+            || (expected = "gpm" && actual = "m")
+
+        let loadPressureStep run step ct = task {
+            match! send (indexUri run step) None ct with
+            | Error issue -> return Error issue
+            | Ok bytes ->
+                let index = System.Text.Encoding.UTF8.GetString bytes
+                let fields = [ for level in pressureLevels do for parameter, units in pressureParameters do yield parameter, level, units ]
+                let loadField (parameter, level, units) = task {
+                    match parsePressureIndex parameter level index with
+                    | Error issue -> return Error issue
+                    | Ok None -> return Ok($"{parameter}_{level}", None)
+                    | Ok(Some range) ->
+                        let uri = dataUri run step
+                        let key = $"ecmwf-pressure-field|{uri.AbsoluteUri}|{range.Offset}|{range.Length}"
+                        let! cached = activeFieldCache.GetOrAdd(key, ct, fun token -> send uri (Some range) token)
+                        Telemetry.recordCache "weather" (cached.Disposition <> CacheMiss)
+                        match cached.Value with
+                        | Error issue -> return Error issue
+                        | Ok data ->
+                            match Grib2.parseBytes data with
+                            | Error _ -> return Error(ProviderUnavailable "ECMWF returned an undecodable pressure-level GRIB2 field.")
+                            | Ok file ->
+                                match file.Messages |> List.collect _.Fields |> List.tryHead with
+                                | None -> return Error(ProviderUnavailable "ECMWF pressure-level GRIB2 field contained no decoded values.")
+                                | Some field when not (pressureUnitsMatch units field.Units) ->
+                                    return Error(ProviderUnavailable $"ECMWF {parameter} pressure-level field used unexpected units '{field.Units}'.")
+                                | Some field when field.LevelType <> 100 || abs (field.Level - float (level * 100)) > 0.01 ->
+                                    return Error(ProviderUnavailable "ECMWF pressure-level field did not match its indexed level.")
+                                | Some field -> return Ok($"{parameter}_{level}", Some field)
+                }
+                let! results = fields |> List.map loadField |> List.toArray |> Task.WhenAll
+                match results |> Array.tryPick (function Error issue -> Some issue | Ok _ -> None) with
+                | Some issue -> return Error issue
+                | None ->
+                    let values = results |> Array.choose (function Ok(key, value) -> Some(key, value) | Error _ -> None) |> Map.ofArray
+                    return Ok values
+        }
+
+        let rec loadPressureSteps run ct remaining accumulated = task {
+            match remaining with
+            | [] -> return Ok(Map.ofList accumulated)
+            | step :: rest ->
+                match! loadPressureStep run step ct with
+                | Error issue -> return Error issue
+                | Ok fields -> return! loadPressureSteps run ct rest ((step, fields) :: accumulated)
+        }
+
         let rec findAvailableRun start finish (remaining: DateTimeOffset list) lastFailure ct = task {
             match remaining with
             | [] -> return Error(defaultArg lastFailure (ProviderUnavailable "No recent ECMWF Open Data forecast run is available."))
@@ -324,6 +415,59 @@ module EcmwfOpenData =
                         }))
         }
 
+        let retrieveVertical (samples: TimedSample list) (start: DateTimeOffset) (finish: DateTimeOffset) (ct: CancellationToken) = task {
+            ct.ThrowIfCancellationRequested()
+            match validateSamples samples with
+            | Error issue -> return Error issue
+            | Ok () ->
+                match! findAvailableRun start finish (candidateRuns (utcNow())) None ct with
+                | Error issue -> return Error issue
+                | Ok(run, times) ->
+                    let steps = times |> List.map (fun time -> int (time - run).TotalHours)
+                    match! loadPressureSteps run ct steps [] with
+                    | Error issue -> return Error issue
+                    | Ok data ->
+                        let getField step name =
+                            data |> Map.tryFind step |> Option.bind (Map.tryFind name) |> Option.flatten
+                        let pressureLevelAt (sample: TimedSample) step pressure : Weather.PressureLevelWeather =
+                            let value parameter =
+                                getField step $"{parameter}_{pressure}"
+                                |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
+                            let temperature = value "t" |> Option.map (fun kelvin -> kelvin - 273.15)
+                            let humidity = value "r"
+                            let height = value "gh"
+                            let windU = value "u"
+                            let windV = value "v"
+                            let windSpeed, windDirection =
+                                match windU, windV with
+                                | Some u, Some v ->
+                                    let speed = sqrt (u * u + v * v)
+                                    let direction =
+                                        if u * u + v * v <= 1e-12 then None
+                                        else Some((Math.Atan2(-u, -v) * 180.0 / Math.PI + 360.0) % 360.0)
+                                    (if Double.IsFinite speed then Some(speed * 1.0<m/s>) else None), direction
+                                | _ -> None, None
+                            { PressureHpa = pressure
+                              GeopotentialHeightM = height
+                              TemperatureC = temperature
+                              RelativeHumidityPercent = humidity
+                              WindSpeed = windSpeed
+                              WindDirectionDegrees = windDirection
+                              CloudCoverPercent = None }
+                        let createSeries (sample: TimedSample) =
+                            let hours =
+                                times
+                                |> List.map (fun time ->
+                                    { TimeUtc = time
+                                      Levels = pressureLevels |> List.map (pressureLevelAt sample (int (time - run).TotalHours)) }
+                                    : Weather.HourlyVerticalWeather)
+                            Weather.createVerticalSeries sample hours ["ECMWF Open Data"; "IFS"; "CC-BY-4.0"]
+                        return samples |> List.map createSeries |> List.fold (fun state item ->
+                            match state, item with
+                            | Ok values, Ok value -> Ok(value :: values)
+                            | Error issue, _ | _, Error issue -> Error issue) (Ok []) |> Result.map List.rev
+        }
+
         interface Weather.IWeatherProvider with
             member _.GetSurface(samples, ct) = task {
                 if samples.IsEmpty then return Ok []
@@ -357,15 +501,23 @@ module EcmwfOpenData =
                             | Ok items, Ok item -> Ok(item :: items)
                             | Error issue, _ | _, Error issue -> Error issue) (Ok []) |> Result.map List.rev
             }
-            member _.GetVertical(_, ct) = task {
-                ct.ThrowIfCancellationRequested()
-                return Error(ProviderUnavailable "ECMWF Open Data currently provides surface fields only through this adapter.")
+            member _.GetVertical(samples, ct) = task {
+                match samples with
+                | [] -> return Ok []
+                | _ ->
+                    let start = samples |> List.minBy _.ArrivalUtc |> _.ArrivalUtc
+                    let finish = samples |> List.maxBy _.ArrivalUtc |> _.ArrivalUtc
+                    return! retrieveVertical samples start finish ct
             }
 
         interface Weather.IWeatherVerticalWindowProvider with
-            member _.GetVerticalWindow(_, _, _, ct) = task {
+            member _.GetVerticalWindow(samples, start, finish, ct) = task {
                 ct.ThrowIfCancellationRequested()
-                return Error(ProviderUnavailable "ECMWF Open Data currently provides surface fields only through this adapter.")
+                if samples.IsEmpty then
+                    return Error(Validation [{ Field = "samples"; Message = "Atmospheric forecast window requires at least one position." }])
+                elif finish - start > TimeSpan.FromDays 9.0 then
+                    return Error(Validation [{ Field = "forecastWindow"; Message = "Atmospheric forecast window cannot exceed nine days." }])
+                else return! retrieveVertical samples start finish ct
             }
 
         new(client, configured, gate, fieldCache) =

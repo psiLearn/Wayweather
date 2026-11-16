@@ -30,6 +30,22 @@ let private samples = [sample 52.52 13.405; sample 47.421 10.985]
 let private unwrap = function Ok value -> value | Error issue -> failwithf "Unexpected error: %A" issue
 let private first = function value :: _ -> value | [] -> failwith "Expected a nonempty test result"
 let private provider client = OpenMeteoWeatherProvider(client, Options.Create(WeatherApiOptions())) :> IWeatherProvider
+
+type private VerticalStubProvider(
+    vertical: TimedSample list -> Task<Result<VerticalSeries list, AppError>>,
+    verticalWindow: TimedSample list -> DateTimeOffset -> DateTimeOffset -> Task<Result<VerticalSeries list, AppError>>,
+    ?onSurfaceCall: unit -> unit) =
+    interface IWeatherProvider with
+        member _.GetSurface(_, _) =
+            onSurfaceCall |> Option.iter (fun callback -> callback())
+            Task.FromResult(Error(ProviderUnavailable "Surface stub is not configured."))
+        member _.GetSurfaceWindow(_, _, _, _) =
+            onSurfaceCall |> Option.iter (fun callback -> callback())
+            Task.FromResult(Error(ProviderUnavailable "Surface stub is not configured."))
+        member _.GetVertical(samples, _) = vertical samples
+    interface IWeatherVerticalWindowProvider with
+        member _.GetVerticalWindow(samples, start, finish, _) = verticalWindow samples start finish
+
 let private mutate change =
     let root = JsonNode.Parse(fixture()).AsArray()
     change root
@@ -170,7 +186,9 @@ let ``vertical point forecast window parses atmospheric profiles through the fin
         Task.FromResult(jsonResponse body))
     use client = new HttpClient(handler)
     let endpoints = samples |> List.map (fun value -> { value with ArrivalUtc = startUtc; TerrainElevation = Some(20.0<m>) })
-    let provider = OpenMeteoWeatherProvider(client, Options.Create(WeatherApiOptions())) :> IWeatherVerticalWindowProvider
+    let configured = WeatherApiOptions()
+    configured.WeatherModel <- "ecmwf_ifs025"
+    let provider = OpenMeteoWeatherProvider(client, Options.Create(configured)) :> IWeatherVerticalWindowProvider
     let! result = provider.GetVerticalWindow(endpoints, startUtc, endUtc, CancellationToken.None)
     let series = unwrap result
     Assert.Equal(2, series.Length)
@@ -178,6 +196,7 @@ let ``vertical point forecast window parses atmospheric profiles through the fin
         Assert.Equal(startUtc, (first location.Hours).TimeUtc)
         Assert.Equal(endUtc, (location.Hours |> List.last).TimeUtc)
         Assert.Contains((first location.Hours).Levels, fun level -> level.PressureHpa = 500 && level.TemperatureC.IsSome && level.RelativeHumidityPercent.IsSome)
+        Assert.Equal<string list>(["Open-Meteo"; "ecmwf_ifs025"], location.Attribution)
 }
 
 [<Fact>]
@@ -194,6 +213,59 @@ let ``vertical point forecast window preserves partial provider coverage`` () = 
     let series = unwrap result
     Assert.Equal(2, series.Length)
     Assert.Equal(availableEnd, (series |> first).Hours |> List.last |> _.TimeUtc)
+}
+
+[<Fact>]
+let ``DWD ICON fallback requests the DWD seamless model and records attribution`` () = task {
+    let startUtc = DateTimeOffset(2026, 11, 10, 21, 0, 0, TimeSpan.Zero)
+    let endUtc = startUtc.AddHours 3.0
+    let body = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "dwd-icon-pressure-levels.json"))
+    let calls = ResizeArray<string>()
+    use handler = new Handler(fun request _ ->
+        calls.Add "dwd"
+        let query = Uri.UnescapeDataString(request.RequestUri.Query)
+        Assert.Contains("models=dwd_icon_seamless", query)
+        Assert.Contains("temperature_850hPa", query)
+        Task.FromResult(jsonResponse body))
+    use client = new HttpClient(handler)
+    let configured = Options.Create(WeatherApiOptions())
+    let gate = UpstreamGate 1
+    let cache = BoundedAsyncCache<Result<string, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> DateTimeOffset.UtcNow), Result.isOk)
+    let provider = OpenMeteoWeatherProvider(client, configured, gate, cache, "dwd_icon_seamless") :> IWeatherProvider
+    let endpoints = [ { sample 52.52 13.41 with ArrivalUtc = startUtc; TerrainElevation = Some(20.0<m>) } ]
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "Primary vertical source unavailable."))),
+            (fun _ _ _ ->
+                calls.Add "primary"
+                Task.FromResult(Error(ProviderUnavailable "Primary vertical source unavailable."))),
+            (fun () -> calls.Add "surface"))
+        :> IWeatherProvider
+    let noaa =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "NOAA vertical source unavailable."))),
+            (fun _ _ _ ->
+                calls.Add "noaa"
+                Task.FromResult(Error(ProviderUnavailable "NOAA vertical source unavailable."))))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [noaa; provider])
+    let combinedProvider = combined :> IWeatherProvider
+    let combinedWindow = combined :> IWeatherVerticalWindowProvider
+
+    let! result = combinedWindow.GetVerticalWindow(endpoints, startUtc, endUtc, CancellationToken.None)
+    let series = unwrap result
+    Assert.Equal<TimedSample list>(endpoints, series |> List.map _.Sample)
+    Assert.All(series, fun location -> Assert.Equal<string list>(["Open-Meteo"; "DWD ICON Seamless"], location.Attribution))
+    Assert.Equal(4, (first series).Hours.Length)
+    let level850 = (first (first series).Hours).Levels |> List.find (fun level -> level.PressureHpa = 850)
+    Assert.Equal(Some -1.3, level850.TemperatureC)
+    Assert.Equal(Some 1418.0, level850.GeopotentialHeightM)
+    Assert.Equal<string list>(["primary"; "noaa"; "dwd"], calls |> Seq.toList)
+
+    match! combinedProvider.GetSurfaceWindow(endpoints, startUtc, endUtc, CancellationToken.None) with
+    | Error(ProviderUnavailable _) -> ()
+    | result -> failwithf "Expected selected primary surface provider, got %A" result
+    Assert.Equal<string list>(["primary"; "noaa"; "dwd"; "surface"], calls |> Seq.toList)
 }
 
 [<Fact>]
@@ -325,4 +397,186 @@ let ``host registers the weather adapter`` () = task {
     use lifetime = app :> IAsyncDisposable
     do! app.StartAsync()
     Assert.NotNull(app.Services.GetRequiredService<IWeatherProvider>())
+}
+
+[<Fact>]
+let ``vertical provider falls back independently after an upstream failure`` () = task {
+    let mutable fallbackCalls = 0
+    let fallbackProfiles =
+        samples
+        |> List.map (fun sample ->
+            createVerticalSeries sample
+                [{ TimeUtc = sample.ArrivalUtc
+                   Levels = [
+                   { PressureHpa = 850; GeopotentialHeightM = Some 1500.0; TemperatureC = Some 8.0
+                     RelativeHumidityPercent = Some 60.0; WindSpeed = None; WindDirectionDegrees = None; CloudCoverPercent = None }
+                   ] }]
+                ["fallback"]
+            |> unwrap)
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "Primary profile service is unavailable."))),
+            (fun _ _ _ -> Task.FromResult(Error(ProviderTimeout "Primary profile request timed out."))))
+        :> IWeatherProvider
+    let fallback =
+        VerticalStubProvider(
+            (fun _ ->
+                fallbackCalls <- fallbackCalls + 1
+                Task.FromResult(Ok fallbackProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok [])))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [fallback]) :> IWeatherProvider
+
+    match! combined.GetVertical(samples, CancellationToken.None) with
+    | Ok profiles -> Assert.Equal<TimedSample list>(samples, profiles |> List.map _.Sample)
+    | Error issue -> failwithf "Expected fallback profile, got %A" issue
+    Assert.Equal(1, fallbackCalls)
+}
+
+[<Fact>]
+let ``vertical provider continues after NOAA cannot cover an antimeridian route`` () = task {
+    let arrival = DateTimeOffset(2026, 11, 11, 6, 0, 0, TimeSpan.Zero)
+    let route = [sample 10.0 179.5; sample 10.0 -179.5] |> List.map (fun point -> { point with ArrivalUtc = arrival })
+    let mutable fallbackCalls = 0
+    use handler = new Handler(fun _ _ -> failwith "NOAA must reject the antimeridian route before making a request.")
+    use client = new HttpClient(handler)
+    let options = Options.Create(WeatherApiOptions(MaxRetryAttempts = 0))
+    let cache = BoundedAsyncCache<Result<byte array, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> DateTimeOffset.UtcNow), Result.isOk)
+    let noaa =
+        NoaaGfs.NoaaGfsVerticalProvider(client, options, UpstreamGate 1, cache, NoaaGfsRequestGate())
+        :> IWeatherProvider
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "Primary atmospheric source is unavailable."))),
+            (fun _ _ _ -> Task.FromResult(Error(ProviderUnavailable "Primary atmospheric source is unavailable."))))
+        :> IWeatherProvider
+    let fallbackProfiles =
+        route
+        |> List.map (fun point ->
+            createVerticalSeries point
+                [{ TimeUtc = arrival
+                   Levels = [
+                       { PressureHpa = 850; GeopotentialHeightM = Some 1500.0; TemperatureC = Some 8.0
+                         RelativeHumidityPercent = Some 60.0; WindSpeed = None; WindDirectionDegrees = None; CloudCoverPercent = None }
+                   ] }]
+                ["fallback"]
+            |> unwrap)
+    let fallback =
+        VerticalStubProvider(
+            (fun _ ->
+                fallbackCalls <- fallbackCalls + 1
+                Task.FromResult(Ok fallbackProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok fallbackProfiles)))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [noaa; fallback]) :> IWeatherProvider
+
+    match! combined.GetVertical(route, CancellationToken.None) with
+    | Ok profiles -> Assert.All(profiles, fun profile -> Assert.Equal<string list>(["fallback"], profile.Attribution))
+    | Error issue -> failwithf "Expected the next provider to cover the antimeridian route, got %A" issue
+    Assert.Equal(1, fallbackCalls)
+}
+
+[<Fact>]
+let ``vertical provider does not fall back for validation failures`` () = task {
+    let mutable fallbackCalls = 0
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(Validation [{ Field = "samples"; Message = "Invalid coordinate." }]))),
+            (fun _ _ _ -> Task.FromResult(Error(Validation [{ Field = "samples"; Message = "Invalid coordinate." }]))))
+        :> IWeatherProvider
+    let fallback =
+        VerticalStubProvider(
+            (fun _ ->
+                fallbackCalls <- fallbackCalls + 1
+                Task.FromResult(Ok [])),
+            (fun _ _ _ -> Task.FromResult(Ok [])))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [fallback]) :> IWeatherProvider
+
+    match! combined.GetVertical(samples, CancellationToken.None) with
+    | Error(Validation _) -> ()
+    | result -> failwithf "Expected validation error, got %A" result
+    Assert.Equal(0, fallbackCalls)
+}
+
+[<Fact>]
+let ``vertical provider falls back when a source does not bracket route arrivals`` () = task {
+    let makeSeries attribution (sample: TimedSample) time =
+        createVerticalSeries sample
+            [{ TimeUtc = time
+               Levels = [
+                   { PressureHpa = 850; GeopotentialHeightM = Some 1500.0; TemperatureC = Some 8.0
+                     RelativeHumidityPercent = Some 60.0; WindSpeed = None; WindDirectionDegrees = None; CloudCoverPercent = None }
+               ] }]
+            [attribution]
+        |> unwrap
+    let primaryProfiles = samples |> List.map (fun sample -> makeSeries "primary" sample (sample.ArrivalUtc.AddHours(-1.0)))
+    let fallbackProfiles = samples |> List.map (fun sample -> makeSeries "fallback" sample sample.ArrivalUtc)
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Ok primaryProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok [])))
+        :> IWeatherProvider
+    let fallback =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Ok fallbackProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok [])))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [fallback]) :> IWeatherProvider
+
+    match! combined.GetVertical(samples, CancellationToken.None) with
+    | Ok profiles -> Assert.All(profiles, fun item -> Assert.Equal<string list>(["fallback"], item.Attribution))
+    | Error issue -> failwithf "Expected the arrival-covering fallback profile, got %A" issue
+}
+
+[<Fact>]
+let ``vertical window continues to the next source when the first has shorter coverage`` () = task {
+    let startUtc = DateTimeOffset(2026, 11, 10, 21, 0, 0, TimeSpan.Zero)
+    let finishUtc = startUtc.AddHours 3.0
+    let makeProfiles attribution endTime =
+        samples
+        |> List.map (fun sample ->
+            let hours = [startUtc; endTime] |> List.distinct |> List.map (fun time ->
+                { TimeUtc = time
+                  Levels = [
+                      { PressureHpa = 850; GeopotentialHeightM = Some 1500.0; TemperatureC = Some 8.0
+                        RelativeHumidityPercent = Some 60.0; WindSpeed = None; WindDirectionDegrees = None; CloudCoverPercent = None }
+                  ] })
+            createVerticalSeries { sample with ArrivalUtc = startUtc } hours [attribution] |> unwrap)
+    let primaryProfiles = makeProfiles "primary" (startUtc.AddHours 1.0)
+    let fallbackProfiles = makeProfiles "fallback" finishUtc
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Ok primaryProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok primaryProfiles)))
+        :> IWeatherProvider
+    let fallback =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Ok fallbackProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok fallbackProfiles)))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [fallback]) :> IWeatherVerticalWindowProvider
+    let requestedSamples = samples |> List.map (fun sample -> { sample with ArrivalUtc = startUtc })
+
+    match! combined.GetVerticalWindow(requestedSamples, startUtc, finishUtc, CancellationToken.None) with
+    | Ok profiles -> Assert.All(profiles, fun item -> Assert.Equal<string list>(["fallback"], item.Attribution))
+    | Error issue -> failwithf "Expected the full-window fallback profile, got %A" issue
+}
+
+[<Fact>]
+let ``vertical fallback wrapper forwards surface ECMWF failover state`` () = task {
+    let provider =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "Primary unavailable."))),
+            (fun _ _ _ -> Task.FromResult(Error(ProviderUnavailable "Primary unavailable."))))
+        :> IWeatherProvider
+    let weather = EcmwfFallbackWeatherProvider(provider, provider) :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(weather, []) :> IWeatherProvider
+    let selection = combined :?> IWeatherProviderSelection
+
+    Assert.False(selection.IsUsingEcmwfFallback)
+    match! combined.GetSurface(samples, CancellationToken.None) with
+    | Error(ProviderUnavailable _) -> ()
+    | result -> failwithf "Expected the stub surface failure, got %A" result
+    Assert.True(selection.IsUsingEcmwfFallback)
 }

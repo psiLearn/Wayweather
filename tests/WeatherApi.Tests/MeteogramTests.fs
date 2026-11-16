@@ -295,10 +295,10 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
             | attribute -> attribute.Value = "humidityContour")
         |> Array.map (fun node -> node.Attribute(XName.Get "data-value").Value, node.Attribute(XName.Get "stroke").Value)
         |> Map.ofArray
-    Assert.Equal("#66C6F0", humidityContours["20"])
-    Assert.Equal("#CCECFA", humidityContours["40"])
-    Assert.Equal("#D8D8D8", humidityContours["60"])
-    Assert.Equal("#8C8C8C", humidityContours["80"])
+    Assert.Equal("#D1D5DB", humidityContours["20"])
+    Assert.Equal("#D1D5DB", humidityContours["40"])
+    Assert.Equal("#D1D5DB", humidityContours["60"])
+    Assert.Equal("#D1D5DB", humidityContours["80"])
     let humidityCells =
         descendants "rect" document
         |> Array.filter (fun node ->
@@ -310,6 +310,15 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
     Assert.Contains(descendants "linearGradient" document, fun node -> node.Attribute(XName.Get "id").Value = "humidity-gradient")
     Assert.Contains(descendants "rect" document, fun node -> node.Attribute(XName.Get "data-legend") |> Option.ofObj |> Option.exists (fun value -> value.Value = "humidity"))
     Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "temperatureContour"))
+    let temperatureLabels =
+        descendants "text" document
+        |> Array.filter (fun node ->
+            node.Attribute(XName.Get "data-series")
+            |> Option.ofObj
+            |> Option.exists (fun value -> value.Value = "temperatureContourLabel"))
+    Assert.NotEmpty temperatureLabels
+    Assert.All(temperatureLabels, fun node -> Assert.EndsWith("°C", node.Value))
+    Assert.Contains(temperatureLabels, fun node -> node.Value = "0°C")
     Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "heightContour"))
     Assert.Contains(descendants "polygon" document, fun node -> node.Attribute(XName.Get "data-series").Value = "terrainMask")
     Assert.Contains(descendants "text" document, fun node -> node.Value = "Pressure (hPa)")

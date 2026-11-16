@@ -4,6 +4,7 @@ open System
 open System.IO
 open System.Net
 open System.Net.Http
+open System.Text.Json
 open System.Threading
 open System.Threading.Tasks
 open Microsoft.Extensions.Options
@@ -53,6 +54,30 @@ type private FailingProvider(issue: AppError) =
         member _.GetVertical(_, _) = Task.FromResult(Error issue)
 
 let private grib = WeatherApi.Tests.Grib2Tests.Grib2Fixture.bytes
+
+let private pressureGrib category parameter pressureHpa value =
+    let bytes = Array.copy grib
+    let mutable offset = 16
+    let mutable productOffset = None
+    let mutable representationOffset = None
+    while offset + 5 <= bytes.Length - 4 do
+        let length = int (System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(offset, 4)))
+        if bytes[offset + 4] = 4uy then productOffset <- Some offset
+        elif bytes[offset + 4] = 5uy then representationOffset <- Some offset
+        offset <- offset + length
+    match productOffset, representationOffset with
+    | Some product, Some representation ->
+        bytes[product + 9] <- byte category
+        bytes[product + 10] <- byte parameter
+        bytes[product + 22] <- 100uy
+        bytes[product + 23] <- 0uy
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(product + 24, 4), uint32 (pressureHpa * 100))
+        let reference = BitConverter.GetBytes(float32 value)
+        if BitConverter.IsLittleEndian then Array.Reverse reference
+        reference.CopyTo(bytes, representation + 11)
+        bytes
+    | _ -> failwith "Expected pressure-level sections in the GRIB fixture."
+
 let private options () = WeatherApiOptions(MaxRetryAttempts = 0, MaxProviderResponseBytes = 4096)
 let private run = DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero)
 let private now = run.AddHours 14.0
@@ -74,6 +99,15 @@ let ``ECMWF index parser selects surface field byte ranges`` () =
 {"param":"2t","levtype":"sfc","_offset":129,"_length":456}"""
     Assert.Equal(Ok(Some { Offset = 129L; Length = 456L }), parseIndex "2t" index)
     Assert.Equal(Ok None, parseIndex "10u" index)
+
+[<Fact>]
+let ``ECMWF pressure index selects the requested parameter and pressure level`` () =
+    let index = """{"param":"t","levtype":"pl","levelist":850,"_offset":0,"_length":40}
+{"param":"t","levtype":"pl","levelist":"500","_offset":80,"_length":50}
+{"param":"2t","levtype":"sfc","_offset":140,"_length":60}"""
+    Assert.Equal(Ok(Some { Offset = 80L; Length = 50L }), parsePressureIndex "t" 500 index)
+    Assert.Equal(Ok None, parsePressureIndex "t" 700 index)
+    Assert.Equal(Ok None, parsePressureIndex "2t" 850 index)
 
 [<Fact>]
 let ``ECMWF index parser rejects malformed and invalid byte ranges`` () =
@@ -127,6 +161,31 @@ let ``captured ECMWF surface fields decode the expected units and plausible valu
                             $"ECMWF {parameter} sample was outside the expected range.")
 
 [<Fact>]
+let ``captured ECMWF pressure-level fields decode and sample real IFS data`` () =
+    let fixtures = [
+        "t", "K", 180.0, 330.0
+        "r", "%", 0.0, 100.0
+        "gh", "gpm", 0.0, 20000.0
+        "u", "m s-1", -150.0, 150.0
+        "v", "m s-1", -150.0, 150.0
+    ]
+    for parameter, units, minimum, maximum in fixtures do
+        let path = Path.Combine(AppContext.BaseDirectory, "Fixtures", $"ecmwf-pressure-{parameter}-850-20261116-12z-step6.grib2")
+        match Grib2.parseBytes (File.ReadAllBytes path) with
+        | Error issue -> failwithf "Expected captured ECMWF pressure field %s to decode, received %A" parameter issue
+        | Ok file ->
+            let field = file.Messages |> List.collect _.Fields |> List.tryHead
+            match field with
+            | None -> failwithf "Captured ECMWF %s pressure field contained no decoded field." parameter
+            | Some value ->
+                Assert.Equal(100, value.LevelType)
+                Assert.Equal(85000.0, value.Level)
+                Assert.Equal(units, value.Units)
+                let berlinValue = Grib2.sampleBilinear 52.52 13.405 value
+                Assert.True(berlinValue |> Option.exists (fun item -> item >= minimum && item <= maximum),
+                            $"Captured ECMWF {parameter} field had no plausible Berlin sample.")
+
+[<Fact>]
 let ``ECMWF provider samples a supported GRIB2 field and records model run`` () = task {
     let requests = ResizeArray<string>()
     use handler = new Handler(fun request -> task {
@@ -149,6 +208,97 @@ let ``ECMWF provider samples a supported GRIB2 field and records model run`` () 
         Assert.Equal(Some run, series.Metadata.ModelRunUtc)
         Assert.Contains(requests, fun path -> path.Contains("/00z/ifs/0p25/oper/"))
     | Ok _ -> failwith "Expected one ECMWF series."
+}
+
+[<Fact>]
+let ``ECMWF provider retrieves and samples direct pressure-level profiles`` () = task {
+    let specs = [
+        "t", 0, 0, "K", 280.0
+        "r", 1, 1, "%", 60.0
+        "gh", 3, 5, "gpm", 1500.0
+        "u", 2, 2, "m s-1", 4.0
+        "v", 2, 3, "m s-1", 3.0
+    ]
+    let fields =
+        [ for level in [1000; 925; 850; 700; 500; 300] do
+              for name, category, parameter, _, value in specs do
+                  yield name, level, pressureGrib category parameter level value ]
+        |> List.mapi (fun index (name, level, bytes) -> int64 (index * 10000), name, level, bytes)
+    let indexBody =
+        fields
+        |> List.map (fun (offset, name, level, bytes) ->
+            $"{{\"param\":\"{name}\",\"levtype\":\"pl\",\"levelist\":{level},\"_offset\":{offset},\"_length\":{bytes.Length}}}")
+        |> String.concat "\n"
+    use handler = new Handler(fun request -> task {
+        if request.RequestUri.AbsolutePath.EndsWith(".index", StringComparison.Ordinal) then
+            return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(indexBody))
+        else
+            let offset = request.Headers.Range.Ranges |> Seq.tryHead |> Option.bind (fun range -> if range.From.HasValue then Some range.From.Value else None)
+            let payload = fields |> List.tryPick (fun (fieldOffset, _, _, bytes) -> if Some fieldOffset = offset then Some bytes else None)
+            match payload with
+            | Some bytes -> return new HttpResponseMessage(HttpStatusCode.PartialContent, Content = new ByteArrayContent(bytes))
+            | None -> return new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable)
+    })
+    let weather = provider handler
+    let! result = weather.GetVertical([sample (run.AddHours 1.5)], CancellationToken.None)
+    match result with
+    | Error issue -> failwithf "Expected direct ECMWF pressure-level data, got %A" issue
+    | Ok [series] ->
+        Assert.Equal<string list>(["ECMWF Open Data"; "IFS"; "CC-BY-4.0"], series.Attribution)
+        let hour = series.Hours |> List.head
+        let level = hour.Levels |> List.find (fun item -> item.PressureHpa = 850)
+        Assert.Equal(Some(280.0 - 273.15), level.TemperatureC)
+        Assert.Equal(Some 60.0, level.RelativeHumidityPercent)
+        Assert.Equal(Some 1500.0, level.GeopotentialHeightM)
+        Assert.Equal(Some 5.0<m/s>, level.WindSpeed)
+        Assert.True(level.WindDirectionDegrees.IsSome)
+    | Ok _ -> failwith "Expected one ECMWF vertical series."
+}
+
+[<Fact>]
+let ``ECMWF provider assembles a profile from captured live IFS pressure fields`` () = task {
+    let capturedFields = [
+        "t", 41134065L, "ecmwf-pressure-t-850-20261116-12z-step6.grib2"
+        "r", 83193882L, "ecmwf-pressure-r-850-20261116-12z-step6.grib2"
+        "gh", 30837432L, "ecmwf-pressure-gh-850-20261116-12z-step6.grib2"
+        "u", 93882112L, "ecmwf-pressure-u-850-20261116-12z-step6.grib2"
+        "v", 92726553L, "ecmwf-pressure-v-850-20261116-12z-step6.grib2"
+    ]
+    let indexed = capturedFields |> List.map (fun (parameter, offset, file) ->
+        let path = Path.Combine(AppContext.BaseDirectory, "Fixtures", file)
+        let length = FileInfo(path).Length
+        parameter, offset, path, length)
+    let indexLines = indexed |> List.map (fun (parameter, offset, _, length) ->
+        let record = {| param = parameter; levtype = "pl"; levelist = "850"; _offset = offset; _length = length |}
+        JsonSerializer.Serialize record)
+    let indexBody = String.concat "\n" indexLines
+    let capturedRun = DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero)
+    let configured = WeatherApiOptions(MaxRetryAttempts = 0, MaxProviderResponseBytes = 1024 * 1024)
+    let handler = new Handler(fun request -> task {
+        if request.RequestUri.AbsolutePath.EndsWith(".index", StringComparison.Ordinal) then
+            return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(indexBody))
+        else
+            let offset = request.Headers.Range.Ranges |> Seq.tryHead |> Option.bind (fun range -> if range.From.HasValue then Some range.From.Value else None)
+            match indexed |> List.tryFind (fun (_, fieldOffset, _, _) -> Some fieldOffset = offset) with
+            | Some(_, _, path, _) ->
+                return new HttpResponseMessage(HttpStatusCode.PartialContent, Content = new ByteArrayContent(File.ReadAllBytes path))
+            | None -> return new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable)
+    })
+    use client = new HttpClient(handler)
+    let adapter: IWeatherProvider =
+        EcmwfOpenDataWeatherProvider(client, Options.Create(configured), UpstreamGate(4), fun () -> capturedRun.AddHours 14.0)
+        :> IWeatherProvider
+    let routeSample = sample (capturedRun.AddHours 6.0)
+    let! result = adapter.GetVertical([routeSample], CancellationToken.None)
+    match result with
+    | Error issue -> failwithf "Expected the captured ECMWF pressure profile, got %A" issue
+    | Ok [series] ->
+        Assert.Equal(routeSample, series.Sample)
+        Assert.Equal<string list>(["ECMWF Open Data"; "IFS"; "CC-BY-4.0"], series.Attribution)
+        let level = (series.Hours |> List.head).Levels |> List.find (fun item -> item.PressureHpa = 850)
+        Assert.True(level.TemperatureC.IsSome && level.RelativeHumidityPercent.IsSome && level.GeopotentialHeightM.IsSome)
+        Assert.True(level.WindSpeed.IsSome && level.WindDirectionDegrees.IsSome)
+    | Ok _ -> failwith "Expected one ECMWF vertical series."
 }
 
 [<Fact>]

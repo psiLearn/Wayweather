@@ -15,7 +15,11 @@ type WeatherApiOptions() =
     member val WeatherModel = "gfs_global" with get, set
     member val WeatherService = "OpenMeteo" with get, set
     member val EcmwfFallbackEnabled = true with get, set
+    member val EcmwfVerticalFallbackEnabled = true with get, set
     member val EcmwfOpenDataBaseUrl = "https://data.ecmwf.int/ecpds/home/opendata" with get, set
+    member val NoaaGfsEnabled = true with get, set
+    member val NoaaGfsFilterUrl = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl" with get, set
+    member val DwdIconFallbackEnabled = true with get, set
     member val ApiKey = "" with get, set
     member val ElevationBatchSize = 100 with get, set
     member val ForecastBatchSize = 2 with get, set
@@ -58,6 +62,7 @@ module Configuration =
             "ForecastBaseUrl", httpsUrl options.ForecastBaseUrl, "must be an absolute HTTPS URL without user credentials."
             "WeatherService", Set.contains options.WeatherService (set ["OpenMeteo"; "EcmwfOpenData"]), "must be OpenMeteo or EcmwfOpenData."
             "EcmwfOpenDataBaseUrl", httpsRootUrl options.EcmwfOpenDataBaseUrl, "must be an absolute HTTPS root URL without query, fragment, or embedded user credentials."
+            "NoaaGfsFilterUrl", httpsUrl options.NoaaGfsFilterUrl, "must be an absolute HTTPS URL without user credentials."
             "WeatherModel", not (String.IsNullOrWhiteSpace options.WeatherModel), "must not be empty."
             "ElevationBatchSize", options.ElevationBatchSize > 0 && options.ElevationBatchSize <= 100, "must be between 1 and 100."
             "ForecastBatchSize", options.ForecastBatchSize > 0, "must be positive."

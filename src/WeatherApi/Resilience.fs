@@ -84,7 +84,9 @@ module Upstream =
     type private SendFailure = CallerCancelled | DeadlineExpired | TransportFailure
 
     /// Retries transient HTTP failures and consumes the final response within one overall deadline.
-    let execute (gate: UpstreamGate) (options: WeatherApiOptions) (client: HttpClient) (requestFactory: unit -> HttpRequestMessage)
+    let executeWithAttemptGate
+        (attemptGate: CancellationToken -> (unit -> Task<HttpResponseMessage>) -> Task<HttpResponseMessage>)
+        (gate: UpstreamGate) (options: WeatherApiOptions) (client: HttpClient) (requestFactory: unit -> HttpRequestMessage)
         (consume: HttpResponseMessage -> CancellationToken -> Task<'value>) (callerToken: CancellationToken) : Task<'value> = task {
         use deadline = CancellationTokenSource.CreateLinkedTokenSource callerToken
         deadline.CancelAfter(TimeSpan.FromSeconds(float options.RequestTimeoutSeconds))
@@ -93,20 +95,23 @@ module Upstream =
         let mutable failure: SendFailure option = None
         while result.IsNone && failure.IsNone && attempt <= options.MaxRetryAttempts do
             deadline.Token.ThrowIfCancellationRequested()
-            do! gate.WaitAsync deadline.Token
-            let! responseOrFailure = task {
+            let sendAttempt () = task {
+                do! gate.WaitAsync deadline.Token
                 try
-                    try
-                        use request = requestFactory ()
-                        let! response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
-                        return Ok response
-                    with
-                    | :? HttpRequestException -> return Error TransportFailure
-                    | :? OperationCanceledException ->
-                        if callerToken.IsCancellationRequested then return Error CallerCancelled
-                        else return Error DeadlineExpired
+                    use request = requestFactory ()
+                    return! client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
                 finally
                     gate.Release()
+            }
+            let! responseOrFailure = task {
+                try
+                    let! response = attemptGate deadline.Token sendAttempt
+                    return Ok response
+                with
+                | :? HttpRequestException -> return Error TransportFailure
+                | :? OperationCanceledException ->
+                    if callerToken.IsCancellationRequested then return Error CallerCancelled
+                    else return Error DeadlineExpired
             }
             match responseOrFailure with
             | Error CallerCancelled -> failure <- Some CallerCancelled
@@ -138,6 +143,11 @@ module Upstream =
             return! consume response deadline.Token
         | None, None -> return raise (HttpRequestException("Upstream retry policy ended without a response."))
     }
+
+    /// Executes every HTTP attempt through the shared concurrency gate without extra pacing.
+    let execute (gate: UpstreamGate) (options: WeatherApiOptions) (client: HttpClient) (requestFactory: unit -> HttpRequestMessage)
+        (consume: HttpResponseMessage -> CancellationToken -> Task<'value>) (callerToken: CancellationToken) : Task<'value> =
+        executeWithAttemptGate (fun _ action -> action ()) gate options client requestFactory consume callerToken
 
 module Telemetry =
     let private activitySource = new ActivitySource("WeatherApi")
