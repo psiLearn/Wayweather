@@ -371,13 +371,12 @@ module Meteogram =
             |> Array.choose (fun (index, direction) ->
                 direction |> Option.map (fun degrees -> index, degrees))
         let arrowCount =
-            if directionSamples.Length > 5 then directionSamples.Length - 5
-            else directionSamples.Length
+            (directionSamples.Length + 1) / 2
         let selectedDirectionIndices =
             if arrowCount = directionSamples.Length then
                 [0 .. arrowCount - 1] |> Set.ofList
             elif arrowCount = 1 then
-                Set.singleton (directionSamples.Length / 2)
+                Set.singleton ((directionSamples.Length - 1) / 2)
             else
                 [0 .. arrowCount - 1]
                 |> List.map (fun index ->
