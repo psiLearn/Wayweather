@@ -27,6 +27,7 @@ module Domain =
         TemperatureC: float option
         ApparentTemperatureC: float option
         PrecipitationMm: float option
+        SnowfallWaterEquivalentMm: float option
         PrecipitationProbabilityPercent: float option
         PrecipitationIntervalStartUtc: DateTimeOffset option
         PrecipitationIntervalEndUtc: DateTimeOffset option

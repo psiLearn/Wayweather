@@ -101,6 +101,20 @@ let ``precipitation retains the hour interval containing arrival`` () = task {
 }
 
 [<Fact>]
+let ``snowfall water equivalent follows its precipitation interval to route arrival`` () = task {
+    let body = mutate (fun node ->
+        node["hourly_units"]["snowfall"] <- JsonValue.Create("cm")
+        node["hourly"]["snowfall"] <- JsonNode.Parse("[7,14,21]"))
+    let! result = interpolate body (arrival 21 30)
+    match result with
+    | Ok forecast ->
+        Assert.Equal(Some 20.0, forecast.Weather.SnowfallWaterEquivalentMm)
+        Assert.Equal(Some(arrival 21 0), forecast.Weather.PrecipitationIntervalStartUtc)
+        Assert.Equal(Some(arrival 22 0), forecast.Weather.PrecipitationIntervalEndUtc)
+    | Error error -> failwithf "Unexpected error: %A" error
+}
+
+[<Fact>]
 let ``missing precipitation at an exact interval boundary does not select the next interval`` () = task {
     let body = mutate (fun node ->
         node.["hourly"].["precipitation"].[1] <- null

@@ -211,6 +211,69 @@ let ``ECMWF provider samples a supported GRIB2 field and records model run`` () 
 }
 
 [<Fact>]
+let ``ECMWF provider keeps surface forecast when optional snowfall field cannot be fetched`` () = task {
+    let snowfallOffset = int64 grib.Length + 100L
+    let indexBody =
+        [ $"{{\"param\":\"2t\",\"levtype\":\"sfc\",\"_offset\":0,\"_length\":{grib.Length}}}"
+          $"{{\"param\":\"sf\",\"levtype\":\"sfc\",\"_offset\":{snowfallOffset},\"_length\":16}}" ]
+        |> String.concat "\n"
+    let mutable snowfallRequested = false
+    use handler = new Handler(fun request -> task {
+        if request.RequestUri.AbsolutePath.EndsWith(".index", StringComparison.Ordinal) then
+            return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(indexBody))
+        else
+            let offset = request.Headers.Range.Ranges |> Seq.tryHead |> Option.bind (fun range -> if range.From.HasValue then Some range.From.Value else None)
+            if offset = Some 0L then
+                return new HttpResponseMessage(HttpStatusCode.PartialContent, Content = new ByteArrayContent(grib))
+            else
+                snowfallRequested <- true
+                return new HttpResponseMessage(HttpStatusCode.NotFound)
+    })
+    let! result = (provider handler).GetSurface([sample (run.AddHours 1.5)], CancellationToken.None)
+
+    match result with
+    | Ok [series] ->
+        Assert.True(snowfallRequested)
+        Assert.True((series.Hours |> List.head).Weather.TemperatureC.IsSome)
+        Assert.True((series.Hours |> List.head).Weather.SnowfallWaterEquivalentMm.IsNone)
+    | Error issue -> failwithf "Expected surface weather without optional snowfall, got %A" issue
+    | Ok _ -> failwith "Expected one ECMWF surface series."
+}
+
+[<Fact>]
+let ``ECMWF provider maps snowfall water equivalent when the optional field is available`` () = task {
+    let snowfall = pressureGrib 1 13 1 2.0
+    let parsedSnowfall =
+        match Grib2.parseBytes snowfall with
+        | Ok file -> file.Messages |> List.collect _.Fields |> List.tryHead
+        | Error _ -> None
+    Assert.Equal(Some "kg/m^2", parsedSnowfall |> Option.map _.Units)
+    let snowfallOffset = int64 grib.Length + 100L
+    let indexBody =
+        [ $"{{\"param\":\"2t\",\"levtype\":\"sfc\",\"_offset\":0,\"_length\":{grib.Length}}}"
+          $"{{\"param\":\"sf\",\"levtype\":\"sfc\",\"_offset\":{snowfallOffset},\"_length\":{snowfall.Length}}}" ]
+        |> String.concat "\n"
+    let mutable snowfallRequested = false
+    use handler = new Handler(fun request -> task {
+        if request.RequestUri.AbsolutePath.EndsWith(".index", StringComparison.Ordinal) then
+            return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(indexBody))
+        else
+            let offset = request.Headers.Range.Ranges |> Seq.tryHead |> Option.bind (fun range -> if range.From.HasValue then Some range.From.Value else None)
+            if offset = Some snowfallOffset then snowfallRequested <- true
+            let payload = if offset = Some 0L then grib else snowfall
+            return new HttpResponseMessage(HttpStatusCode.PartialContent, Content = new ByteArrayContent(payload))
+    })
+    let! result = (provider handler).GetSurface([sample run], CancellationToken.None)
+
+    match result with
+    | Ok [series] ->
+        Assert.True(snowfallRequested)
+        Assert.Equal(Some 2.0, (series.Hours |> List.head).Weather.SnowfallWaterEquivalentMm)
+    | Error issue -> failwithf "Expected ECMWF snowfall water-equivalent data, got %A" issue
+    | Ok _ -> failwith "Expected one ECMWF surface series."
+}
+
+[<Fact>]
 let ``ECMWF provider retrieves and samples direct pressure-level profiles`` () = task {
     let specs = [
         "t", 0, 0, "K", 280.0

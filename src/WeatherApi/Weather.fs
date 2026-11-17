@@ -273,7 +273,7 @@ module Weather =
     }
 
     let private fields = [
-        "temperature_2m"; "apparent_temperature"; "precipitation"; "precipitation_probability"
+        "temperature_2m"; "apparent_temperature"; "precipitation"; "snowfall"; "precipitation_probability"
         "wind_speed_10m"; "wind_direction_10m"; "wind_gusts_10m"; "weather_code"
     ]
     let private pressureLevels = [1000; 925; 850; 700; 500; 300]
@@ -300,6 +300,8 @@ module Weather =
         | ("temperature_2m" | "apparent_temperature"), "°F" -> Ok(fun value -> (value - 32.0) / 1.8)
         | "precipitation", "mm" -> Ok id
         | "precipitation", "inch" -> Ok(fun value -> value * 25.4)
+        | "snowfall", "cm" -> Ok(fun value -> value * 10.0 / 7.0)
+        | "snowfall", "inch" -> Ok(fun value -> value * 25.4 / 7.0)
         | "precipitation_probability", "%" | "wind_direction_10m", "°" -> Ok id
         | "weather_code", "wmo code" -> Ok id
         | ("wind_speed_10m" | "wind_gusts_10m"), "m/s" -> Ok id
@@ -369,6 +371,7 @@ module Weather =
                 TemperatureC = value "temperature_2m"
                 ApparentTemperatureC = value "apparent_temperature"
                 PrecipitationMm = value "precipitation"
+                SnowfallWaterEquivalentMm = value "snowfall"
                 PrecipitationProbabilityPercent = value "precipitation_probability"
                 PrecipitationIntervalStartUtc = precipitationIntervalStart
                 PrecipitationIntervalEndUtc = value "precipitation" |> Option.map (fun _ -> time)
@@ -442,7 +445,7 @@ module Weather =
                     let inRange = function
                         | None -> true
                         | Some value when field.StartsWith("relative_humidity_") || field.StartsWith("cloud_cover_") -> value >= 0.0 && value <= 100.0
-                        | Some value when field.StartsWith("wind_speed_") || field.StartsWith("geopotential_height_") -> value >= 0.0
+                        | Some value when field.StartsWith("wind_speed_") -> value >= 0.0
                         | Some value when field.StartsWith("wind_direction_") -> value >= 0.0 && value <= 360.0
                         | Some _ -> true
                     if parsed |> List.exists (inRange >> not) then bad ("Out-of-range measurement for " + field + ".")

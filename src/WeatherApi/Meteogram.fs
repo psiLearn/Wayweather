@@ -41,18 +41,29 @@ module Meteogram =
 
     let private panelY index = panelTop + float index * (panelHeight + panelGap)
 
+    let private niceStep rawStep =
+        if rawStep <= 0.0 then 1.0
+        else
+            let magnitude = 10.0 ** floor (log10 rawStep)
+            let normalized = rawStep / magnitude
+            let rounded =
+                if normalized <= 1.0 then 1.0
+                elif normalized <= 2.0 then 2.0
+                elif normalized <= 5.0 then 5.0
+                else 10.0
+            rounded * magnitude
+
     let private numericRange values =
         match values with
         | [] -> 0.0, 1.0
         | _ ->
             let low = List.min values
             let high = List.max values
-            if high > low then
-                let padding = (high - low) * 0.12
-                low - padding, high + padding
-            else
-                let padding = max 1.0 (abs high * 0.12)
-                low - padding, high + padding
+            let range = if high > low then high - low else max 1.0 (abs high * 0.24)
+            let padding = if high > low then range * 0.12 else range / 2.0
+            let step = niceStep ((range + 2.0 * padding) / 2.0)
+            floor ((low - padding) / step) * step,
+            ceil ((high + padding) / step) * step
 
     let private xPosition (samples: ForecastSample array) index =
         let duration = samples |> Array.tryLast |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc - samples[0].RouteSample.ArrivalUtc) |> Option.defaultValue TimeSpan.Zero
@@ -63,43 +74,95 @@ module Meteogram =
             else float index / float (samples.Length - 1)
         plotLeft + max 0.0 (min 1.0 ratio) * plotWidth
 
-    let private timeTicks (samples: ForecastSample array) (formatLabel: ForecastSample -> string) =
-        let count = samples.Length
-        let tickCount = min 6 count
-        if tickCount = 0 then []
+    type private HorizontalAxis =
+        | RouteTravelTime
+        | ForecastDate
+
+    type private AxisTick = {
+        X: float
+        Label: string
+    }
+
+    let private axisLabelKind = function
+        | RouteTravelTime -> "travel-time-distance"
+        | ForecastDate -> "forecast-time"
+
+    let private niceTimeStep seconds =
+        [ 300.0; 600.0; 900.0; 1800.0; 3600.0; 7200.0; 10800.0; 14400.0; 21600.0
+          28800.0; 43200.0; 86400.0; 172800.0; 259200.0; 432000.0; 604800.0; 1209600.0; 2592000.0 ]
+        |> List.tryFind (fun step -> step >= seconds)
+        |> Option.defaultValue 2592000.0
+
+    let private xPositionAtTime (samples: ForecastSample array) (time: DateTimeOffset) =
+        let startTime = samples[0].RouteSample.ArrivalUtc
+        let endTime = samples[samples.Length - 1].RouteSample.ArrivalUtc
+        let duration = (endTime - startTime).TotalSeconds
+        let ratio =
+            if duration > 0.0 then (time - startTime).TotalSeconds / duration
+            else 0.5
+        plotLeft + max 0.0 (min 1.0 ratio) * plotWidth
+
+    let private elapsedLabel (duration: TimeSpan) =
+        if duration <= TimeSpan.Zero then "0m"
+        elif duration.TotalDays >= 1.0 then
+            let days = int duration.TotalDays
+            let hours = duration.Hours
+            if hours = 0 then $"{days}d" else $"{days}d {hours}h"
+        elif duration.TotalHours >= 1.0 then
+            let hours = int duration.TotalHours
+            let minutes = duration.Minutes
+            if minutes = 0 then $"{hours}h" else $"{hours}h {minutes}m"
+        elif duration.TotalMinutes >= 1.0 then
+            let minutes = int duration.TotalMinutes
+            if duration.Seconds = 0 then $"{minutes}m" else $"{minutes}m {duration.Seconds}s"
+        else $"{int duration.TotalSeconds}s"
+
+    let private axisTicks (samples: ForecastSample array) axis =
+        if samples.Length = 0 then []
         else
-            let candidates =
-                [ 0 .. tickCount - 1 ]
-                |> List.map (fun tick ->
-                    let index =
-                        if tickCount = 1 then 0
-                        else tick * (count - 1) / (tickCount - 1)
-                    let sample = samples[index]
-                    index, formatLabel sample)
-            let labelBounds ((index, value): int * string) =
-                let x = xPosition samples index
-                let estimatedWidth = float value.Length * 6.2
-                if index = 0 then x, x + estimatedWidth
-                elif index = count - 1 then x - estimatedWidth, x
-                else x - estimatedWidth / 2.0, x + estimatedWidth / 2.0
-            match candidates with
-            | [] | [_] -> candidates
-            | first :: remaining ->
-                match List.rev remaining with
-                | [] -> [first]
-                | last :: reversedInternal ->
-                    let acceptedReversed =
-                        List.rev reversedInternal
-                        |> List.fold (fun accepted candidate ->
-                            match accepted with
-                            | previous :: _ ->
-                                let _, previousRight = labelBounds previous
-                                let candidateLeft, candidateRight = labelBounds candidate
-                                let lastLeft, _ = labelBounds last
-                                if candidateLeft >= previousRight + 8.0 && candidateRight + 8.0 <= lastLeft then candidate :: accepted
-                                else accepted
-                            | [] -> [candidate]) [first]
-                    List.rev acceptedReversed @ [last]
+            let startTime = samples[0].RouteSample.ArrivalUtc
+            let endTime = samples[samples.Length - 1].RouteSample.ArrivalUtc
+            let durationSeconds = max 0.0 (endTime - startTime).TotalSeconds
+            match axis with
+            | RouteTravelTime when durationSeconds > 0.0 ->
+                let step = niceTimeStep (durationSeconds / 5.0)
+                let tickCount = int (durationSeconds / step)
+                let regularTicks = [ 0 .. tickCount ] |> List.map (fun index -> float index * step)
+                let elapsedTicks =
+                    if float tickCount * step < durationSeconds then regularTicks @ [durationSeconds]
+                    else regularTicks
+                elapsedTicks
+                |> List.map (fun elapsedSeconds ->
+                    let time = startTime.AddSeconds elapsedSeconds
+                    let routeRatio = elapsedSeconds / durationSeconds
+                    let distance =
+                        let first = float samples[0].RouteSample.Distance
+                        let last = float samples[samples.Length - 1].RouteSample.Distance
+                        first + (last - first) * routeRatio
+                    { X = xPositionAtTime samples time
+                      Label = $"{elapsedLabel (TimeSpan.FromSeconds elapsedSeconds)} / {formatted distance} km" })
+            | RouteTravelTime ->
+                [ { X = xPosition samples 0
+                    Label = $"{elapsedLabel TimeSpan.Zero} / {formatted (float samples[0].RouteSample.Distance)} km" } ]
+            | ForecastDate when durationSeconds > 0.0 ->
+                let step = niceTimeStep (durationSeconds / 5.0)
+                let stepTicks = int64 (step * float TimeSpan.TicksPerSecond)
+                let startTicks = startTime.UtcDateTime.Ticks
+                let firstAlignedTicks = ((startTicks + stepTicks - 1L) / stepTicks) * stepTicks
+                let alignedTimes =
+                    Seq.unfold (fun ticks ->
+                        if ticks <= endTime.UtcDateTime.Ticks then Some(DateTimeOffset(ticks, TimeSpan.Zero), ticks + stepTicks)
+                        else None) firstAlignedTicks
+                alignedTimes
+                |> Seq.map (fun time ->
+                    let label =
+                        if step >= 86400.0 then time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                        else time.ToString("MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
+                    { X = xPositionAtTime samples time; Label = label })
+                |> Seq.toList
+            | ForecastDate ->
+                [ { X = xPosition samples 0
+                    Label = startTime.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) } ]
 
     let private addPanelFrame index title units low high =
         let top = panelY index
@@ -173,6 +236,27 @@ module Meteogram =
             (not (List.isEmpty temperatureValues && List.isEmpty apparentValues))
             (fun _ _ -> temperatureNodes @ apparentNodes)
 
+    type private PrecipitationPhase = Rain | Snow | Unclassified
+
+    type private PrecipitationBar = {
+        Index: int
+        AmountMm: float
+        IntervalUtc: (DateTimeOffset * DateTimeOffset) option
+        Phase: PrecipitationPhase
+    }
+
+    let private isSnowCode = function
+        | Some (71 | 73 | 75 | 77 | 85 | 86) -> true
+        | _ -> false
+
+    let private precipitationPhase (sample: ForecastSample) =
+        match sample.Surface.SnowfallWaterEquivalentMm, sample.Surface.WeatherCode with
+        | Some snowfall, _ when snowfall > 0.0 -> Snow
+        | Some _, _ -> Rain
+        | None, Some code when isSnowCode (Some code) -> Snow
+        | None, Some _ -> Rain
+        | None, None -> Unclassified
+
     let private precipitationSamples samples =
         let _, selected =
             samples
@@ -185,13 +269,18 @@ module Meteogram =
                     | Some startUtc, Some endUtc ->
                         let key = startUtc, endUtc
                         if Set.contains key seen then seen, accumulated
-                        else Set.add key seen, (index, amount, Some key) :: accumulated
-                    | _ -> seen, (index, amount, None) :: accumulated) (Set.empty, [])
+                        else
+                            Set.add key seen,
+                            { Index = index
+                              AmountMm = amount
+                              IntervalUtc = Some key
+                              Phase = precipitationPhase sample } :: accumulated
+                    | _ -> seen, { Index = index; AmountMm = amount; IntervalUtc = None; Phase = precipitationPhase sample } :: accumulated) (Set.empty, [])
         selected |> List.rev
 
     let private precipitationPanel samples =
         let precipitation = precipitationSamples samples
-        let amounts = precipitation |> List.map (fun (_, amount, _) -> amount)
+        let amounts = precipitation |> List.map _.AmountMm
         let probabilities = samples |> Array.choose (fun sample -> sample.Surface.PrecipitationProbabilityPercent) |> Array.toList
         let low = 0.0
         let highestAmount = amounts |> List.fold max 0.0
@@ -202,17 +291,23 @@ module Meteogram =
         let zeroY = bottom
         let bars =
             precipitation
-            |> List.map (fun (index, amount, interval) ->
-                let x = xPosition samples index - slotWidth * 0.28
-                let valueY = top + (high - amount) / (high - low) * panelHeight
+            |> List.map (fun bar ->
+                let x = xPosition samples bar.Index - slotWidth * 0.28
+                let valueY = top + (high - bar.AmountMm) / (high - low) * panelHeight
+                let precipitationType, color =
+                    match bar.Phase with
+                    | Rain -> "rain", "#4c8fc4"
+                    | Snow -> "snow", "#8b6cc1"
+                    | Unclassified -> "unclassified", "#8a8f98"
                 let title =
-                    match interval with
-                    | Some(startUtc, endUtc) -> $"Precipitation {formatted amount} mm, {startUtc:O} to {endUtc:O}"
-                    | None -> $"Precipitation {formatted amount} mm"
+                    match bar.IntervalUtc with
+                    | Some(startUtc, endUtc) -> $"{precipitationType} precipitation {formatted bar.AmountMm} mm, {startUtc:O} to {endUtc:O}"
+                    | None -> $"{precipitationType} precipitation {formatted bar.AmountMm} mm"
                 element "rect"
                     [attr "x" (formatted x); attr "y" (formatted (min valueY zeroY)); attr "width" (formatted (slotWidth * 0.56))
-                     attr "height" (formatted (max 1.0 (abs (zeroY - valueY)))); attr "fill" "#4c8fc4"
-                     attr "data-series" "precipitation"; attr "data-value" (precise amount)]
+                     attr "height" (formatted (max 1.0 (abs (zeroY - valueY)))); attr "fill" color
+                     attr "data-series" "precipitation"; attr "data-precipitation-type" precipitationType
+                     attr "data-value" (precise bar.AmountMm)]
                     [element "title" [] [text title]])
         let probabilityNodes =
             let points = samples |> Array.map (fun sample -> sample.Surface.PrecipitationProbabilityPercent)
@@ -241,11 +336,18 @@ module Meteogram =
                     label (plotRight + 10.0) (y + 4.0) (formatted value) "#345f9b" 11.0 [attr "text-anchor" "start"])
             segments @ marks @ ticks @ [label (plotRight - 5.0) (top + 18.0) "Probability (%)" "#345f9b" 12.0 [attr "text-anchor" "end"]]
         let frame = addPanelFrame 1 "Precipitation" "mm / %" low high
+        let precipitationLegend =
+            [ element "rect" [attr "x" "210"; attr "y" (formatted (top + 8.0)); attr "width" "10"; attr "height" "10"; attr "fill" "#4c8fc4"; attr "data-legend" "rain"] []
+              label 225.0 (top + 17.0) "Rain" "#39495c" 10.0 []
+              element "rect" [attr "x" "270"; attr "y" (formatted (top + 8.0)); attr "width" "10"; attr "height" "10"; attr "fill" "#8b6cc1"; attr "data-legend" "snow"] []
+              label 285.0 (top + 17.0) "Snow" "#39495c" 10.0 []
+              element "rect" [attr "x" "330"; attr "y" (formatted (top + 8.0)); attr "width" "10"; attr "height" "10"; attr "fill" "#8a8f98"; attr "data-legend" "unclassified"] []
+              label 345.0 (top + 17.0) "Unknown" "#39495c" 10.0 [] ]
         let noData =
             if List.isEmpty amounts && List.isEmpty probabilities then
                 [label ((plotLeft + plotRight) / 2.0) (top + panelHeight / 2.0) "No data available" "#718096" 14.0 [attr "text-anchor" "middle"]]
             else []
-        [yield! frame; yield! bars; yield! probabilityNodes; yield! noData]
+        [yield! frame; yield! precipitationLegend; yield! bars; yield! probabilityNodes; yield! noData]
 
     let private windPanel samples =
         let speedValues = seriesValues (fun sample -> sample.Surface.WindSpeed |> Option.map float) samples |> Array.choose id |> Array.toList
@@ -291,11 +393,11 @@ module Meteogram =
     let private humidityColor value =
         let amount = max 0.0 (min 1.0 (value / 100.0))
         let interpolate low middle high =
-            if amount <= 0.5 then
-                let segment = amount * 2.0
+            if amount <= 0.75 then
+                let segment = amount / 0.75
                 int (float low + (float (middle - low) * segment))
             else
-                let segment = (amount - 0.5) * 2.0
+                let segment = (amount - 0.75) / 0.25
                 int (float middle + (float (high - middle) * segment))
         let red = interpolate 0 255 64
         let green = interpolate 160 255 64
@@ -504,8 +606,7 @@ module Meteogram =
         Title: string
         Description: string
         HeaderDetail: string
-        AxisLabelKind: string
-        FormatAxisLabel: ForecastSample -> string
+        HorizontalAxis: HorizontalAxis
         IncludeTerrain: bool
         IncludeAtmosphere: bool
         ArrivalUtc: DateTimeOffset option
@@ -514,16 +615,12 @@ module Meteogram =
 
     let private routeChartOptions (forecast: Forecast) (samples: ForecastSample array) = {
         Title = "Route weather meteogram"
-        Description = "Surface weather and terrain along the route, plotted against estimated arrival time in UTC. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows relative humidity shaded from sky blue through white at 50 percent to dark gray, humidity contours, temperature isotherms, height contours, and pressure on the vertical axis."
+        Description = "Surface weather and terrain along the route, plotted against elapsed travel time and cumulative distance. Precipitation bars distinguish rain and snow using snowfall data or the WMO weather code; unclassified precipitation is gray. Bar heights show total precipitation. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows relative humidity shaded from sky blue through white at 75 percent to dark gray, humidity contours, temperature isotherms, height contours, and pressure on the vertical axis."
         HeaderDetail =
             let departure = samples |> Array.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)) |> Option.defaultValue "unavailable"
             $"Departure: {departure}    Average speed: {averageSpeed forecast} km/h    Time zone: UTC"
-        AxisLabelKind = "arrival-distance"
+        HorizontalAxis = RouteTravelTime
         IncludeTerrain = true
-        FormatAxisLabel = fun sample ->
-            let timestamp = sample.RouteSample.ArrivalUtc.ToUniversalTime()
-            let time = timestamp.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
-            $"{time}Z / {formatted (float sample.RouteSample.Distance)} km"
         IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
         ArrivalUtc = None
         ArrivalWindow = None
@@ -531,14 +628,13 @@ module Meteogram =
 
     let private pointChartOptions (name: string) (forecast: Forecast) (pointForecast: PointForecast) arrivalUtc = {
         Title = $"{name} location · nine-day weather forecast"
-        Description = $"Nine-day surface weather forecast for the {name.ToLowerInvariant()} route endpoint, with an atmospheric profile when available. Times are UTC."
+        Description = $"Nine-day surface weather forecast for the {name.ToLowerInvariant()} route endpoint, with rain and snow shown in separate colors when the provider supplies phase data; unclassified precipitation is gray. An atmospheric profile is included when available. Times are UTC."
         HeaderDetail =
             let start = pointForecast.StartUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             let finish = pointForecast.EndUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             $"Window: {start}–{finish} UTC"
-        AxisLabelKind = "forecast-time"
+        HorizontalAxis = ForecastDate
         IncludeTerrain = false
-        FormatAxisLabel = fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
         IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
         ArrivalUtc = arrivalUtc
         ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
@@ -559,7 +655,7 @@ module Meteogram =
         | _ -> []
 
     let private svgRoot (forecast: Forecast) (samples: ForecastSample array) (options: ChartOptions) =
-        let ticks = timeTicks samples options.FormatAxisLabel
+        let ticks = axisTicks samples options.HorizontalAxis
         let verticalDataAvailable = samples |> Array.exists (fun sample -> sample.VerticalProfile.IsSome)
         let verticalRequested = options.IncludeAtmosphere || verticalDataAvailable
         let surfacePanels =
@@ -573,15 +669,17 @@ module Meteogram =
             else panelY (surfacePanels.Length - 1) + panelHeight
         let tickLabels =
             ticks
-            |> List.collect (fun (index, value) ->
-                let x = xPosition samples index
+            |> List.collect (fun tick ->
+                let x = tick.X
+                let estimatedWidth = float tick.Label.Length * 6.2
                 let anchor =
-                    if index = 0 then "start"
-                    elif index = samples.Length - 1 then "end"
+                    if x - estimatedWidth / 2.0 < plotLeft then "start"
+                    elif x + estimatedWidth / 2.0 > plotRight then "end"
                     else "middle"
                 [line x (panelY 0) x finalPanelBottom "#edf0f5" 1.0 []
-                 label x (finalPanelBottom + 25.0) value "#39495c" 11.0
-                    [attr "text-anchor" anchor; attr "data-axis-label" options.AxisLabelKind]])
+                 label x (finalPanelBottom + 25.0) tick.Label "#39495c" 11.0
+                    [attr "text-anchor" anchor
+                     attr "data-axis-label" (axisLabelKind options.HorizontalAxis)]])
         let attribution =
             forecast.Metadata.Attribution
             |> List.distinct
@@ -603,7 +701,7 @@ module Meteogram =
                      ; element "linearGradient"
                         [attr "id" "humidity-gradient"; attr "x1" "0%"; attr "x2" "100%"; attr "y1" "0%"; attr "y2" "0%"]
                         [element "stop" [attr "offset" "0%"; attr "stop-color" "#00A0E6"] []
-                         element "stop" [attr "offset" "50%"; attr "stop-color" "#FFFFFF"] []
+                         element "stop" [attr "offset" "75%"; attr "stop-color" "#FFFFFF"] []
                          element "stop" [attr "offset" "100%"; attr "stop-color" "#404040"] []]
                      ])
               yield! (panels |> List.concat |> List.map box)

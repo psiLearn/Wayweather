@@ -19,6 +19,7 @@ let private sample index : ForecastSample =
             TemperatureC = Some(float (5 + index))
             ApparentTemperatureC = Some(float (4 + index))
             PrecipitationMm = Some 1.2
+            SnowfallWaterEquivalentMm = None
             PrecipitationProbabilityPercent = Some(float (25 + index * 10))
             PrecipitationIntervalStartUtc = Some departure
             PrecipitationIntervalEndUtc = Some(departure.AddHours 1.0)
@@ -111,7 +112,34 @@ let ``renderer draws a shared precipitation interval only once`` () =
     Assert.Single precipitationBars |> ignore
 
 [<Fact>]
-let ``renderer limits arrival and distance labels on dense routes`` () =
+let ``renderer distinguishes rain snow and unclassified precipitation`` () =
+    let withPhase index snowfall weatherCode =
+        let value = sample index
+        { value with
+            Surface = {
+                value.Surface with
+                    SnowfallWaterEquivalentMm = snowfall
+                    WeatherCode = weatherCode
+                    PrecipitationIntervalStartUtc = Some(departure.AddHours(float index))
+                    PrecipitationIntervalEndUtc = Some(departure.AddHours(float (index + 1)))
+            }
+        }
+    let chartSamples = [withPhase 0 None (Some 61); withPhase 1 (Some 0.5) (Some 71); withPhase 2 None None; withPhase 3 None (Some 71)]
+    let document = Meteogram.render (forecast chartSamples) |> XDocument.Parse
+    let bars =
+        descendants "rect" document
+        |> Array.filter (fun node ->
+            node.Attribute(XName.Get "data-series")
+            |> Option.ofObj
+            |> Option.exists (fun attribute -> attribute.Value = "precipitation"))
+        |> Array.map (fun node -> node.Attribute(XName.Get "data-precipitation-type").Value, node.Attribute(XName.Get "fill").Value)
+        |> Set.ofArray
+    Assert.Contains(("rain", "#4c8fc4"), bars)
+    Assert.Contains(("snow", "#8b6cc1"), bars)
+    Assert.Contains(("unclassified", "#8a8f98"), bars)
+
+[<Fact>]
+let ``renderer limits travel time and distance labels on dense routes`` () =
     let samples = [0 .. 20] |> List.map sample
     let document = Meteogram.render (forecast samples) |> XDocument.Parse
     let labels =
@@ -119,11 +147,34 @@ let ``renderer limits arrival and distance labels on dense routes`` () =
         |> Array.filter (fun node ->
             match node.Attribute(XName.Get "data-axis-label") with
             | null -> false
-            | attribute -> attribute.Value = "arrival-distance")
+            | attribute -> attribute.Value = "travel-time-distance")
     Assert.InRange(labels.Length, 2, 6)
+    Assert.Contains(labels, fun node -> node.Value.StartsWith("0m / "))
+    Assert.All(labels, fun node -> Assert.DoesNotContain("2026", node.Value))
 
 [<Fact>]
-let ``renderer spaces arrival and distance labels on short routes`` () =
+let ``renderer labels route arrival when duration does not divide into tick steps`` () =
+    let samples =
+        [0 .. 2]
+        |> List.map (fun index ->
+            { sample index with
+                RouteSample = {
+                    (sample index).RouteSample with
+                        Distance = float index * 5.0<km>
+                        ArrivalUtc = departure.AddHours(float index * 3.5)
+                } })
+    let document = Meteogram.render (forecast samples) |> XDocument.Parse
+    let labels =
+        descendants "text" document
+        |> Array.filter (fun node ->
+            node.Attribute(XName.Get "data-axis-label")
+            |> Option.ofObj
+            |> Option.exists (fun attribute -> attribute.Value = "travel-time-distance"))
+
+    Assert.Contains(labels, fun node -> node.Value.StartsWith("7h / 10 km"))
+
+[<Fact>]
+let ``renderer spaces travel time and distance labels on short routes`` () =
     let samples =
         [0 .. 8]
         |> List.map (fun index ->
@@ -158,7 +209,7 @@ let ``renderer keeps endpoint labels and series legends separated`` () =
         |> Array.filter (fun node ->
             match node.Attribute(XName.Get "data-axis-label") with
             | null -> false
-            | attribute -> attribute.Value = "arrival-distance")
+            | attribute -> attribute.Value = "travel-time-distance")
     Assert.Equal("start", axisLabels[0].Attribute(XName.Get "text-anchor").Value)
     Assert.Equal("end", axisLabels[axisLabels.Length - 1].Attribute(XName.Get "text-anchor").Value)
 
@@ -249,7 +300,10 @@ let ``point meteogram does not clamp arrivals outside its window`` () =
     let labels =
         descendants "text" startDocument
         |> Array.filter (fun node -> node.Attribute(XName.Get "data-axis-label") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "forecast-time"))
-    Assert.All(labels, fun node -> Assert.Contains("UTC", node.Value))
+    Assert.NotEmpty(labels)
+    Assert.All(labels, fun node ->
+        Assert.Contains("-", node.Value)
+        Assert.DoesNotContain("km", node.Value))
 
 [<Fact>]
 let ``renderer handles a one point route without invalid coordinates`` () =
@@ -278,6 +332,10 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
           WindDirectionDegrees = None; CloudCoverPercent = None }
         { Altitude = 500.0<m>; PressureHpa = Some 954.0; TemperatureC = Some 8.5; RelativeHumidityPercent = Some 90.0; WindSpeed = Some 4.0<m/s>
           WindDirectionDegrees = Some 180.0; CloudCoverPercent = Some 50.0 }
+        { Altitude = 750.0<m>; PressureHpa = Some 925.0; TemperatureC = Some 4.0; RelativeHumidityPercent = Some 75.0; WindSpeed = None
+          WindDirectionDegrees = None; CloudCoverPercent = None }
+        { Altitude = 875.0<m>; PressureHpa = Some 912.0; TemperatureC = Some 1.0; RelativeHumidityPercent = Some 50.0; WindSpeed = None
+          WindDirectionDegrees = None; CloudCoverPercent = None }
         { Altitude = 1000.0<m>; PressureHpa = Some 900.0; TemperatureC = Some -5.0; RelativeHumidityPercent = Some 10.0; WindSpeed = None
           WindDirectionDegrees = None; CloudCoverPercent = None }
     ]
@@ -305,9 +363,16 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
             node.Attribute(XName.Get "data-series")
             |> Option.ofObj
             |> Option.exists (fun value -> value.Value = "verticalHumidity"))
-    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "90" && node.Attribute(XName.Get "fill").Value = "#666666")
-    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "10" && node.Attribute(XName.Get "fill").Value = "#33B3EB")
-    Assert.Contains(descendants "linearGradient" document, fun node -> node.Attribute(XName.Get "id").Value = "humidity-gradient")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "90" && node.Attribute(XName.Get "fill").Value = "#8C8C8C")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "75" && node.Attribute(XName.Get "fill").Value = "#FFFFFF")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "50" && node.Attribute(XName.Get "fill").Value <> "#FFFFFF")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "10" && node.Attribute(XName.Get "fill").Value = "#22ACE9")
+    let humidityGradient =
+        descendants "linearGradient" document
+        |> Array.find (fun node -> node.Attribute(XName.Get "id").Value = "humidity-gradient")
+    Assert.Contains(humidityGradient.Elements(XName.Get("stop", "http://www.w3.org/2000/svg")), fun stop ->
+        stop.Attribute(XName.Get "offset").Value = "75%"
+        && stop.Attribute(XName.Get "stop-color").Value = "#FFFFFF")
     Assert.Contains(descendants "rect" document, fun node -> node.Attribute(XName.Get "data-legend") |> Option.ofObj |> Option.exists (fun value -> value.Value = "humidity"))
     Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "temperatureContour"))
     let temperatureLabels =

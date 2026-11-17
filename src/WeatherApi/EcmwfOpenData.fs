@@ -215,6 +215,10 @@ module EcmwfOpenData =
             match remaining with
             | [] -> return Ok values
             | parameter :: rest ->
+                let skipOptionalSnowfall () = task {
+                    Telemetry.recordFailure "ECMWF snowfall"
+                    return! loadFields index run step rest (Map.add parameter None values) ct
+                }
                 match parseIndex parameter index with
                 | Error issue -> return Error issue
                 | Ok None when parameter = "2t" ->
@@ -226,17 +230,28 @@ module EcmwfOpenData =
                     let! cached = activeFieldCache.GetOrAdd(key, ct, fun token -> send uri (Some range) token)
                     Telemetry.recordCache "weather" (cached.Disposition <> CacheMiss)
                     match cached.Value with
+                    | Error _ when parameter = "sf" -> return! skipOptionalSnowfall ()
                     | Error issue -> return Error issue
                     | Ok data ->
                         match Grib2.parseBytes data with
+                        | Error _ when parameter = "sf" -> return! skipOptionalSnowfall ()
                         | Error _ -> return Error(ProviderUnavailable "ECMWF returned an undecodable GRIB2 field.")
                         | Ok file ->
                             match file.Messages |> List.collect _.Fields |> List.tryHead with
+                            | None when parameter = "sf" -> return! skipOptionalSnowfall ()
                             | None -> return Error(ProviderUnavailable "ECMWF GRIB2 field contained no decoded values.")
                             | Some field when parameter = "2t" && field.Units <> "K" ->
                                 return Error(ProviderUnavailable "ECMWF 2 m temperature field did not use kelvin units.")
                             | Some field when parameter = "tp" && field.Units <> "m" ->
                                 return Error(ProviderUnavailable "ECMWF precipitation field did not use metre units.")
+                            | Some field when parameter = "sf" && field.Units = "kg/m^2" ->
+                                let normalized = {
+                                    field with
+                                        Units = "m"
+                                        Values = field.Values |> Array.map (Option.map (fun value -> value / 1000.0))
+                                }
+                                return! loadFields index run step rest (Map.add parameter (Some normalized) values) ct
+                            | Some field when parameter = "sf" && field.Units <> "m" -> return! skipOptionalSnowfall ()
                             | Some field -> return! loadFields index run step rest (Map.add parameter (Some field) values) ct
         }
 
@@ -245,7 +260,7 @@ module EcmwfOpenData =
             | Error issue -> return Error issue
             | Ok bytes ->
                 let index = System.Text.Encoding.UTF8.GetString bytes
-                let parameters = ["2t"; "10u"; "10v"; "10fg"; "tp"]
+                let parameters = ["2t"; "10u"; "10v"; "10fg"; "tp"; "sf"]
                 return! loadFields index run step parameters Map.empty ct
         }
 
@@ -363,12 +378,21 @@ module EcmwfOpenData =
                             let currentPrecipitation =
                                 getField step "tp"
                                 |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
+                            let currentSnowfall =
+                                getField step "sf"
+                                |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude)
                             let previousPrecipitation =
                                 previousStep
                                 |> Option.bind (fun previous ->
                                     getField previous "tp"
                                     |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude))
+                            let previousSnowfall =
+                                previousStep
+                                |> Option.bind (fun previous ->
+                                    getField previous "sf"
+                                    |> Option.bind (Grib2.sampleBilinear sample.Position.Latitude sample.Position.Longitude))
                             let precipitation = currentPrecipitation |> Option.bind (fun current -> intervalPrecipitationMm step current previousPrecipitation)
+                            let snowfall = currentSnowfall |> Option.bind (fun current -> intervalPrecipitationMm step current previousSnowfall)
                             let windSpeed =
                                 match windU, windV with
                                 | Some u, Some v ->
@@ -390,6 +414,7 @@ module EcmwfOpenData =
                                   TemperatureC = temperature |> Option.map (fun kelvin -> kelvin - 273.15)
                                   ApparentTemperatureC = None
                                   PrecipitationMm = precipitation
+                                  SnowfallWaterEquivalentMm = snowfall
                                   PrecipitationProbabilityPercent = None
                                   PrecipitationIntervalStartUtc = precipitation |> Option.bind (fun _ -> previousTime)
                                   PrecipitationIntervalEndUtc = precipitation |> Option.map (fun _ -> time)

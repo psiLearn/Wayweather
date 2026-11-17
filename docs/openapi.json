@@ -217,11 +217,12 @@
       },
       "SurfaceWeather": {
         "type": "object",
-        "required": ["temperatureC", "apparentTemperatureC", "precipitationMm", "precipitationProbabilityPercent", "precipitationIntervalStartUtc", "precipitationIntervalEndUtc", "windSpeedMs", "windDirectionDegrees", "windGustsMs", "weatherCode"],
+        "required": ["temperatureC", "apparentTemperatureC", "precipitationMm", "snowfallWaterEquivalentMm", "precipitationProbabilityPercent", "precipitationIntervalStartUtc", "precipitationIntervalEndUtc", "windSpeedMs", "windDirectionDegrees", "windGustsMs", "weatherCode"],
         "properties": {
           "temperatureC": { "type": ["number", "null"], "description": "Degrees Celsius." },
           "apparentTemperatureC": { "type": ["number", "null"], "description": "Degrees Celsius." },
           "precipitationMm": { "type": ["number", "null"], "description": "Hourly accumulation in millimetres." },
+          "snowfallWaterEquivalentMm": { "type": ["number", "null"], "minimum": 0, "description": "Hourly snowfall in millimetres of water equivalent, when supplied by the provider." },
           "precipitationProbabilityPercent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
           "precipitationIntervalStartUtc": { "type": ["string", "null"], "format": "date-time" },
           "precipitationIntervalEndUtc": { "type": ["string", "null"], "format": "date-time" },

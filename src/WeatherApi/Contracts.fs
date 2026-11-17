@@ -26,6 +26,7 @@ module Contracts =
         TemperatureC: Nullable<float>
         ApparentTemperatureC: Nullable<float>
         PrecipitationMm: Nullable<float>
+        SnowfallWaterEquivalentMm: Nullable<float>
         PrecipitationProbabilityPercent: Nullable<float>
         PrecipitationIntervalStartUtc: Nullable<DateTimeOffset>
         PrecipitationIntervalEndUtc: Nullable<DateTimeOffset>
@@ -190,6 +191,7 @@ module Contracts =
                                 TemperatureC = nullable sample.Surface.TemperatureC
                                 ApparentTemperatureC = nullable sample.Surface.ApparentTemperatureC
                                 PrecipitationMm = nullable sample.Surface.PrecipitationMm
+                                SnowfallWaterEquivalentMm = nullable sample.Surface.SnowfallWaterEquivalentMm
                                 PrecipitationProbabilityPercent = nullable sample.Surface.PrecipitationProbabilityPercent
                                 PrecipitationIntervalStartUtc = nullable sample.Surface.PrecipitationIntervalStartUtc
                                 PrecipitationIntervalEndUtc = nullable sample.Surface.PrecipitationIntervalEndUtc

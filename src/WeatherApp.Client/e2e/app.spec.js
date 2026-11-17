@@ -189,6 +189,17 @@ test("map and meteogram controls enter and exit fullscreen", async ({ page }) =>
   expect(chartBounds.height).toBeGreaterThanOrEqual(viewport.height);
   await chartFullscreenButton.click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("");
+
+  for (const viewerId of ["start-meteogram-viewer", "destination-meteogram-viewer"]) {
+    const pointFullscreenButton = page.locator(`#${viewerId}`).getByRole("button", { name: /Toggle .* meteogram fullscreen/ });
+    await pointFullscreenButton.click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe(viewerId);
+    const pointBounds = await page.locator(`#${viewerId}`).boundingBox();
+    expect(pointBounds.width).toBeGreaterThanOrEqual(viewport.width);
+    expect(pointBounds.height).toBeGreaterThanOrEqual(viewport.height);
+    await pointFullscreenButton.click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id ?? "")).toBe("");
+  }
 });
 
 test("layout fits phone, tablet, and desktop widths without horizontal overflow", async ({ page }) => {

@@ -270,13 +270,21 @@ let private forecastPanel state dispatch =
                 Html.div [
                     prop.className "point-meteograms"
                     prop.children [
-                        for (title, url, alt) in [
-                            "Start location", forecast.StartMeteogramUrl, "Nine-day weather forecast at the route start"
-                            "Destination", forecast.DestinationMeteogramUrl, "Nine-day weather forecast at the destination, with estimated arrival time marked"
+                        for (title, viewerId, buttonLabel, url, alt) in [
+                            "Start location", "start-meteogram-viewer", "Toggle start meteogram fullscreen", forecast.StartMeteogramUrl, "Nine-day weather forecast at the route start"
+                            "Destination", "destination-meteogram-viewer", "Toggle destination meteogram fullscreen", forecast.DestinationMeteogramUrl, "Nine-day weather forecast at the destination, with estimated arrival time marked"
                         ] do
                             Html.section [
-                                prop.className "point-meteogram-card"
+                                prop.id viewerId
+                                prop.className "point-meteogram-card point-meteogram-viewer meteogram-viewer"
                                 prop.children [
+                                    Html.button [
+                                        prop.type' "button"
+                                        prop.className "text-button fullscreen-button chart-fullscreen-button"
+                                        prop.ariaLabel buttonLabel
+                                        prop.onClick (fun _ -> BrowserInterop.toggleFullscreen viewerId |> ignore)
+                                        prop.text "⛶ Fullscreen"
+                                    ]
                                     Html.h3 [ prop.text title ]
                                     Html.img [
                                         prop.src url

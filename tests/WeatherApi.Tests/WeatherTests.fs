@@ -200,6 +200,29 @@ let ``vertical point forecast window parses atmospheric profiles through the fin
 }
 
 [<Fact>]
+let ``vertical point forecast accepts negative geopotential heights below sea level`` () = task {
+    let startUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
+    let fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "pressure-levels.json")
+    let root = JsonNode.Parse(File.ReadAllText fixturePath).AsArray()
+    for location in root do
+        let hourly = location["hourly"].AsObject()
+        let heights = hourly["geopotential_height_1000hPa"].AsArray()
+        heights[0] <- JsonValue.Create(-45.0)
+    use handler = new Handler(fun _ _ -> Task.FromResult(jsonResponse (root.ToJsonString())))
+    use client = new HttpClient(handler)
+    let endpoints = samples |> List.map (fun value -> { value with ArrivalUtc = startUtc; TerrainElevation = Some(20.0<m>) })
+    let provider = OpenMeteoWeatherProvider(client, Options.Create(WeatherApiOptions())) :> IWeatherVerticalWindowProvider
+
+    match! provider.GetVerticalWindow(endpoints, startUtc, startUtc, CancellationToken.None) with
+    | Error issue -> failwithf "Expected valid below-sea-level geopotential heights, got %A" issue
+    | Ok series ->
+        Assert.Equal(2, series.Length)
+        Assert.All(series, fun location ->
+            let lowestPressureLevel = (first location.Hours).Levels |> List.find (fun level -> level.PressureHpa = 1000)
+            Assert.Equal(Some -45.0, lowestPressureLevel.GeopotentialHeightM))
+}
+
+[<Fact>]
 let ``vertical point forecast window preserves partial provider coverage`` () = task {
     let startUtc = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
     let requestedEnd = startUtc.AddDays 9.0
@@ -294,6 +317,18 @@ let ``fahrenheit wind and rainfall are converted from declared units`` () = task
     Assert.Equal(Some 0.0, first.Weather.TemperatureC)
     Assert.Equal(Some 10.0<m/s>, first.Weather.WindSpeed)
     Assert.Equal(Some 25.4, first.Weather.PrecipitationMm)
+}
+
+[<Fact>]
+let ``snowfall depth converts to water-equivalent millimetres`` () = task {
+    for unitName, values, expected in ["cm", "[7,14,21]", 10.0; "inch", "[1,2,3]", 25.4 / 7.0] do
+        let body = mutate (fun root ->
+            for node in root do
+                node["hourly_units"]["snowfall"] <- JsonValue.Create(unitName)
+                node["hourly"]["snowfall"] <- JsonNode.Parse values)
+        let! result = fetch body samples
+        let first = unwrap result |> first |> _.Hours |> first
+        Assert.Equal(Some expected, first.Weather.SnowfallWaterEquivalentMm)
 }
 
 [<Theory>]

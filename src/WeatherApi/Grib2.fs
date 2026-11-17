@@ -158,6 +158,7 @@ module Grib2 =
         | 0, 0, 0 -> "Temperature", "K"
         | 0, 1, 1 -> "Relative humidity", "%"
         | 0, 1, 8 -> "Total precipitation", "m"
+        | 0, 1, 13 -> "Snowfall water equivalent", "kg/m^2"
         | 0, 1, 193 -> "Total precipitation", "m"
         | 0, 2, 2 -> "U component of wind", "m s-1"
         | 0, 2, 3 -> "V component of wind", "m s-1"

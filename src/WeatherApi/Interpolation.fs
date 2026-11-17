@@ -99,6 +99,7 @@ module Interpolation =
             TemperatureC = interpolateValue arrival _.Weather.TemperatureC hours
             ApparentTemperatureC = interpolateValue arrival _.Weather.ApparentTemperatureC hours
             PrecipitationMm = precipitation |> Option.bind _.PrecipitationMm
+            SnowfallWaterEquivalentMm = precipitation |> Option.bind _.SnowfallWaterEquivalentMm
             PrecipitationProbabilityPercent = interpolateValue arrival _.Weather.PrecipitationProbabilityPercent hours
             PrecipitationIntervalStartUtc = precipitation |> Option.bind _.PrecipitationIntervalStartUtc
             PrecipitationIntervalEndUtc = precipitation |> Option.bind _.PrecipitationIntervalEndUtc
