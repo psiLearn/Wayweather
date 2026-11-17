@@ -216,6 +216,14 @@ module Meteogram =
         let legend = label (plotRight - 5.0) (top + 18.0 + float legendRow * 16.0) title color 12.0 [attr "text-anchor" "end"]
         [yield! segments; yield! points; legend]
 
+    let private zeroLine index panelName (low, high) =
+        if low <= 0.0 && high >= 0.0 then
+            let y = panelY index + high / (high - low) * panelHeight
+            [line plotLeft y plotRight y "#65758b" 1.4
+                [attr "stroke-dasharray" "4 3"; attr "data-series" "zeroReference"
+                 attr "data-panel" panelName; attr "data-value" "0"]]
+        else []
+
     let private panel index title units values hasData overlay =
         let low, high = numericRange values
         let frame = addPanelFrame index title units low high
@@ -234,7 +242,7 @@ module Meteogram =
         let apparentNodes = lineSeries samples 0 "Apparent temperature" "#d08b25" 1 range (fun sample -> sample.Surface.ApparentTemperatureC)
         panel 0 "Temperature" "°C" (temperatureValues @ apparentValues)
             (not (List.isEmpty temperatureValues && List.isEmpty apparentValues))
-            (fun _ _ -> temperatureNodes @ apparentNodes)
+            (fun _ _ -> zeroLine 0 "temperature" range @ temperatureNodes @ apparentNodes)
 
     type private PrecipitationPhase = Rain | Snow | Unclassified
 
@@ -357,15 +365,34 @@ module Meteogram =
         let gustNodes = lineSeries samples 2 "Gusts" "#7455a1" 1 range (fun sample -> sample.Surface.WindGusts |> Option.map float)
         let top = panelY 2
         let bottom = top + panelHeight
-        let directions =
+        let directionSamples =
             samples
             |> Array.mapi (fun index sample -> index, sample.Surface.WindDirectionDegrees)
             |> Array.choose (fun (index, direction) ->
-                direction |> Option.map (fun degrees ->
+                direction |> Option.map (fun degrees -> index, degrees))
+        let arrowCount =
+            if directionSamples.Length > 5 then directionSamples.Length - 5
+            else directionSamples.Length
+        let selectedDirectionIndices =
+            if arrowCount = directionSamples.Length then
+                [0 .. arrowCount - 1] |> Set.ofList
+            elif arrowCount = 1 then
+                Set.singleton (directionSamples.Length / 2)
+            else
+                [0 .. arrowCount - 1]
+                |> List.map (fun index ->
+                    int (Math.Round(float index * float (directionSamples.Length - 1) / float (arrowCount - 1))))
+                |> Set.ofList
+        let directions =
+            directionSamples
+            |> Array.indexed
+            |> Array.choose (fun (directionIndex, (index, degrees)) ->
+                if not (Set.contains directionIndex selectedDirectionIndices) then None
+                else
                     let x = xPosition samples index
                     let y = bottom - 18.0
                     let rotation = (degrees + 180.0) % 360.0
-                    element "line"
+                    Some(element "line"
                         [attr "x1" (formatted x); attr "y1" (formatted (y + 6.0)); attr "x2" (formatted x); attr "y2" (formatted (y - 6.0))
                          attr "stroke" "#19283b"; attr "stroke-width" "1.8"; attr "marker-end" "url(#wind-arrow)"
                          attr "transform" $"rotate({formatted rotation} {formatted x} {formatted y})"
@@ -375,7 +402,7 @@ module Meteogram =
         let values = speedValues @ gustValues
         let hasDirection = samples |> Array.exists (fun sample -> sample.Surface.WindDirectionDegrees.IsSome)
         panel 2 "Wind" "m/s; arrows show direction from" values (not (List.isEmpty values) || hasDirection)
-            (fun _ _ -> speedNodes @ gustNodes @ directions)
+            (fun _ _ -> zeroLine 2 "wind" range @ speedNodes @ gustNodes @ directions)
 
     let private elevationPanel samples =
         let values = seriesValues (fun sample -> sample.RouteSample.TerrainElevation |> Option.map float) samples |> Array.choose id |> Array.toList
@@ -405,7 +432,7 @@ module Meteogram =
         $"#{red:X2}{green:X2}{blue:X2}"
 
     let private minimumPressure = 250.0
-    let private maximumPressure = 1050.0
+    let private maximumPressure = 1000.0
 
     let private pressurePosition top pressure =
         let bounded = max minimumPressure (min maximumPressure pressure)
@@ -496,14 +523,22 @@ module Meteogram =
             |> Array.mapi (fun levelIndex level ->
                 match level.PressureHpa, level.RelativeHumidityPercent with
                 | Some pressure, Some humidity ->
-                    let previousPressure =
-                        if levelIndex = 0 then maximumPressure
-                        else levels[levelIndex - 1].PressureHpa |> Option.defaultValue pressure
-                    let nextPressure =
-                        if levelIndex = levels.Length - 1 then minimumPressure
-                        else levels[levelIndex + 1].PressureHpa |> Option.defaultValue pressure
-                    let firstBoundary = pressurePosition top ((previousPressure + pressure) / 2.0)
-                    let secondBoundary = pressurePosition top ((pressure + nextPressure) / 2.0)
+                    let previousBoundary =
+                        levels
+                        |> Array.take levelIndex
+                        |> Array.choose _.PressureHpa
+                        |> Array.tryLast
+                        |> Option.map (fun previous -> (previous + pressure) / 2.0)
+                        |> Option.defaultValue maximumPressure
+                    let nextBoundary =
+                        levels
+                        |> Array.skip (levelIndex + 1)
+                        |> Array.choose _.PressureHpa
+                        |> Array.tryHead
+                        |> Option.map (fun next -> (pressure + next) / 2.0)
+                        |> Option.defaultValue minimumPressure
+                    let firstBoundary = pressurePosition top previousBoundary
+                    let secondBoundary = pressurePosition top nextBoundary
                     let y = max top (min firstBoundary secondBoundary)
                     let cellBottom = min bottom (max firstBoundary secondBoundary)
                     if cellBottom <= y then None

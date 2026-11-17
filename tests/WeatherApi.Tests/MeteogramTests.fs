@@ -101,6 +101,44 @@ let ``renderer keeps constant ranges finite and represents missing values as gap
     Assert.Empty temperatureSegments
 
 [<Fact>]
+let ``renderer draws zero references only when temperature and wind ranges include zero`` () =
+    let crossingSamples = [
+        { sample 0 with
+            Surface = {
+                (sample 0).Surface with
+                    TemperatureC = Some -2.0
+                    ApparentTemperatureC = Some -1.0
+                    WindSpeed = Some 0.1<m/s>
+                    WindGusts = Some 0.5<m/s>
+            } }
+        { sample 1 with
+            Surface = {
+                (sample 1).Surface with
+                    TemperatureC = Some 2.0
+                    ApparentTemperatureC = Some 1.0
+                    WindSpeed = Some 1.0<m/s>
+                    WindGusts = Some 1.5<m/s>
+            } }
+    ]
+    let crossingDocument = Meteogram.render (forecast crossingSamples) |> XDocument.Parse
+    let zeroLines document =
+        descendants "line" document
+        |> Array.filter (fun node ->
+            node.Attribute(XName.Get "data-series")
+            |> Option.ofObj
+            |> Option.exists (fun attribute -> attribute.Value = "zeroReference"))
+    let crossingLines = zeroLines crossingDocument
+    let crossingPanels = crossingLines |> Array.map (fun node -> node.Attribute(XName.Get "data-panel").Value) |> Array.sort |> Array.toList
+    Assert.Equal<string list>(["temperature"; "wind"], crossingPanels)
+
+    let positiveSamples = [
+        { sample 0 with Surface = { (sample 0).Surface with TemperatureC = Some 10.0; ApparentTemperatureC = Some 9.0; WindSpeed = Some 10.0<m/s>; WindGusts = Some 11.0<m/s> } }
+        { sample 1 with Surface = { (sample 1).Surface with TemperatureC = Some 12.0; ApparentTemperatureC = Some 11.0; WindSpeed = Some 12.0<m/s>; WindGusts = Some 13.0<m/s> } }
+    ]
+    let positiveDocument = Meteogram.render (forecast positiveSamples) |> XDocument.Parse
+    Assert.Empty(zeroLines positiveDocument)
+
+[<Fact>]
 let ``renderer draws a shared precipitation interval only once`` () =
     let document = Meteogram.render (forecast [sample 0; sample 1; sample 2]) |> XDocument.Parse
     let precipitationBars =
@@ -137,6 +175,23 @@ let ``renderer distinguishes rain snow and unclassified precipitation`` () =
     Assert.Contains(("rain", "#4c8fc4"), bars)
     Assert.Contains(("snow", "#8b6cc1"), bars)
     Assert.Contains(("unclassified", "#8a8f98"), bars)
+
+[<Fact>]
+let ``renderer draws five fewer evenly distributed wind direction arrows`` () =
+    let samples =
+        [0 .. 90]
+        |> List.map (fun index ->
+            { sample index with
+                Surface = { (sample index).Surface with WindDirectionDegrees = Some(float (index % 360)) } })
+    let document = Meteogram.render (forecast samples) |> XDocument.Parse
+    let arrows =
+        descendants "line" document
+        |> Array.filter (fun node ->
+            node.Attribute(XName.Get "data-series")
+            |> Option.ofObj
+            |> Option.exists (fun attribute -> attribute.Value = "windDirection"))
+
+    Assert.Equal(86, arrows.Length)
 
 [<Fact>]
 let ``renderer limits travel time and distance labels on dense routes`` () =
@@ -395,6 +450,16 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
             && node.Attribute(XName.Get "fill") |> Option.ofObj |> Option.exists (fun value -> value.Value = "#ffffff")
             && node.Attribute(XName.Get "height").Value = "448")
     Assert.Equal("448", atmosphericPlot.Attribute(XName.Get "height").Value)
+    let nearSurfaceHumidity =
+        humidityCells
+        |> Array.find (fun node -> node.Attribute(XName.Get "data-pressure-hpa").Value = "954")
+    let pressurePlotBottom =
+        Double.Parse(atmosphericPlot.Attribute(XName.Get "y").Value, Globalization.CultureInfo.InvariantCulture)
+        + Double.Parse(atmosphericPlot.Attribute(XName.Get "height").Value, Globalization.CultureInfo.InvariantCulture)
+    let humidityCellBottom =
+        Double.Parse(nearSurfaceHumidity.Attribute(XName.Get "y").Value, Globalization.CultureInfo.InvariantCulture)
+        + Double.Parse(nearSurfaceHumidity.Attribute(XName.Get "height").Value, Globalization.CultureInfo.InvariantCulture)
+    Assert.Equal(pressurePlotBottom, humidityCellBottom, 2)
     let tickY pressure =
         descendants "text" document
         |> Array.find (fun node ->
