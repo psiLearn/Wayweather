@@ -41,6 +41,9 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     builder.Services.AddSingleton<BoundedAsyncCache<Result<byte array, Domain.AppError>>>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
         BoundedAsyncCache(min 32 options.MaxStoredResults, TimeSpan.FromMinutes(float options.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
+    builder.Services.AddSingleton<BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, Domain.AppError>>>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
+        BoundedAsyncCache(options.NoaaGfsCacheEntries, TimeSpan.FromMinutes(float options.ForecastCacheMinutes), (fun () -> DateTimeOffset.UtcNow), Result.isOk)) |> ignore
     builder.Services.AddSingleton<ForecastRateLimiter>(fun provider ->
         let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>().Value
         ForecastRateLimiter(options.MaxRequestsPerMinute, fun () -> DateTimeOffset.UtcNow)) |> ignore
@@ -78,28 +81,41 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
             | "EcmwfOpenData" ->
                 ecmwf ()
             | service -> raise (InvalidOperationException($"Unsupported weather service selection: {service}."))
+        let dwdFallback =
+            if options.Value.DwdIconFallbackEnabled then
+                let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+                Some(
+                    Weather.OpenMeteoWeatherProvider(
+                        client,
+                        options,
+                        gate,
+                        provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>(),
+                        "dwd_icon_seamless")
+                    :> Weather.IWeatherProvider)
+            else None
+        let noaaFallback =
+            if options.Value.NoaaGfsEnabled then
+                let client = clients.CreateClient(typeof<NoaaGfs.NoaaGfsVerticalProvider>.FullName)
+                Some(
+                    NoaaGfs.NoaaGfsVerticalProvider(
+                        client,
+                        options,
+                        gate,
+                        provider.GetRequiredService<BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, Domain.AppError>>>(),
+                        provider.GetRequiredService<NoaaGfsRequestGate>())
+                    :> Weather.IWeatherProvider)
+            else None
         let verticalFallbacks =
-            [ if options.Value.NoaaGfsEnabled then
-                  let client = clients.CreateClient(typeof<NoaaGfs.NoaaGfsVerticalProvider>.FullName)
-                  yield NoaaGfs.NoaaGfsVerticalProvider(
-                      client,
-                      options,
-                      gate,
-                      provider.GetRequiredService<BoundedAsyncCache<Result<byte array, Domain.AppError>>>(),
-                      provider.GetRequiredService<NoaaGfsRequestGate>())
-                      :> Weather.IWeatherProvider
-              if options.Value.DwdIconFallbackEnabled then
-                  let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
-                  yield Weather.OpenMeteoWeatherProvider(
-                      client,
-                      options,
-                      gate,
-                      provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>(),
-                      "dwd_icon_seamless")
-                      :> Weather.IWeatherProvider
+            [ yield! dwdFallback |> Option.toList
+              yield! noaaFallback |> Option.toList
               if options.Value.EcmwfVerticalFallbackEnabled && options.Value.WeatherService <> "EcmwfOpenData" then
                   yield ecmwf () ]
-        Weather.VerticalFallbackWeatherProvider(selectedProvider, verticalFallbacks) :> Weather.IWeatherProvider) |> ignore
+        Weather.VerticalFallbackWeatherProvider(
+            selectedProvider,
+            (dwdFallback |> Option.toList) @ (noaaFallback |> Option.toList),
+            verticalFallbacks,
+            options.Value.WeatherService <> "EcmwfOpenData")
+            :> Weather.IWeatherProvider) |> ignore
     builder.Services.AddSingleton<ForecastService.IClock, ForecastService.SystemClock>() |> ignore
     builder.Services.AddTransient<ForecastService.Environment>() |> ignore
     builder.Services.AddSingleton<IForecastStore>(fun provider ->

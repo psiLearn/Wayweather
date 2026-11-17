@@ -33,7 +33,9 @@ type private ElevationProvider(run: TimedSample list -> CancellationToken -> Tas
     interface Elevation.IElevationProvider with
         member _.Enrich(samples, token) = run samples token
 
-type private WeatherProvider(run: TimedSample list -> CancellationToken -> Task<Result<Weather.SurfaceSeries list, AppError>>) =
+type private WeatherProvider(
+    run: TimedSample list -> CancellationToken -> Task<Result<Weather.SurfaceSeries list, AppError>>,
+    ?onFastVerticalWindow: unit -> unit) =
     interface Weather.IWeatherProvider with
         member _.GetSurface(samples, token) = run samples token
         member _.GetSurfaceWindow(samples, _, _, token) = task {
@@ -42,6 +44,10 @@ type private WeatherProvider(run: TimedSample list -> CancellationToken -> Task<
             | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)))
         }
         member _.GetVertical(_, _) = Task.FromResult(Error(ProviderUnavailable "vertical data unavailable"))
+    interface Weather.IWeatherFastVerticalWindowProvider with
+        member _.GetVerticalWindowFast(_, _, _, _) =
+            onFastVerticalWindow |> Option.iter (fun callback -> callback())
+            Task.FromResult(Error(ProviderUnavailable "fast vertical data unavailable"))
 
 let private options = WeatherApiOptions()
 let private clock = Clock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)) :> IClock
@@ -151,7 +157,8 @@ let ``service propagates cancellation before provider work`` () = task {
 [<Fact>]
 let ``service retains surface data and adds a warning when vertical data is unavailable`` () = task {
     let elevation = ElevationProvider(fun samples _ -> Task.FromResult(Ok(enrichment samples))) :> Elevation.IElevationProvider
-    let weather = WeatherProvider(fixtureWeather) :> Weather.IWeatherProvider
+    let mutable fastEndpointProfileRequested = false
+    let weather = WeatherProvider(fixtureWeather, onFastVerticalWindow = (fun () -> fastEndpointProfileRequested <- true)) :> Weather.IWeatherProvider
     let env = Environment(options, elevation, weather, clock)
     let request = { request with IncludeVerticalProfile = true }
     let! result = ForecastService.create env request CancellationToken.None
@@ -160,6 +167,7 @@ let ``service retains surface data and adds a warning when vertical data is unav
         Assert.True(forecast.Samples |> List.forall (fun sample -> sample.Surface.TemperatureC.IsSome && sample.VerticalProfile.IsNone))
         Assert.True(forecast.Samples |> List.forall (fun sample -> sample.QualityFlags |> List.contains VerticalProfileUnavailable))
         Assert.Equal(Some Vertical.heightReference, forecast.Metadata.VerticalProfileHeightReference)
+        Assert.True fastEndpointProfileRequested
     | Error error -> failwithf "Expected partial surface result: %A" error
 }
 

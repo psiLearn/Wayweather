@@ -73,6 +73,7 @@ The host binds `WeatherApiOptions` from the `WeatherApi` configuration section a
 | MaxRetryAttempts | 2 | 0–10 retries for transient provider failures |
 | ElevationCacheMinutes | 1440 | Positive |
 | ForecastCacheMinutes | 30 | Positive |
+| NoaaGfsCacheEntries | 256 | 1–512 decoded NOAA forecast files; sized for up to 73 time steps each across start, destination, and route regions |
 | ResultTtlMinutes | 60 | Positive |
 | MaxStoredResults | 1000 | Positive; maximum active in-memory forecast count |
 

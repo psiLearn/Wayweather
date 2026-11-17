@@ -520,6 +520,9 @@ module EcmwfOpenData =
                 else return! retrieveVertical samples start finish ct
             }
 
+        interface Weather.IWeatherProviderIdentity with
+            member _.Name = "ECMWF Open Data/IFS"
+
         new(client, configured, gate, fieldCache) =
             EcmwfOpenDataWeatherProvider(client, configured, gate, fieldCache, fun () -> DateTimeOffset.UtcNow)
 

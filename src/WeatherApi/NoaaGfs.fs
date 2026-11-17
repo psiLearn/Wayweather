@@ -34,6 +34,7 @@ type NoaaGfsRequestGate(minimumInterval: TimeSpan, utcNow: unit -> DateTimeOffse
 module NoaaGfs =
     let forecastSteps = [ 0 .. 3 .. 384 ]
     let pressureLevelsHpa = [ 1000; 925; 850; 700; 500; 300 ]
+    let private cacheKeyPrefix = "noaa-gfs-vertical|"
 
     let private invariant (value: float) = value.ToString("0.####", CultureInfo.InvariantCulture)
 
@@ -57,6 +58,14 @@ module NoaaGfs =
             | _ -> Error(MissingCoverage "NOAA GFS does not cover the requested atmospheric forecast window.")
 
     let private normalizedLongitude longitude = if longitude < 0.0 then longitude + 360.0 else longitude
+
+    let private forecastFileName (run: DateTimeOffset) (forecastStep: int) =
+        "gfs.t" + run.ToString("HH", CultureInfo.InvariantCulture) + "z.pgrb2.0p25.f"
+        + forecastStep.ToString("000", CultureInfo.InvariantCulture)
+
+    let private forecastDirectory (run: DateTimeOffset) =
+        "/gfs." + run.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "/"
+        + run.ToString("HH", CultureInfo.InvariantCulture) + "/atmos"
 
     let private boundingBox (samples: TimedSample list) =
         match samples with
@@ -90,8 +99,7 @@ module NoaaGfs =
                 Ok(max 0.0 (south - 1.0), min 90.0 (north + 1.0), paddedWest, paddedEast)
 
     let requestUri (run: DateTimeOffset) (forecastStep: int) ((south, north, west, east): float * float * float * float) (baseUrl: string) =
-        let file = "gfs.t" + run.ToString("HH", CultureInfo.InvariantCulture) + "z.pgrb2.0p25.f"
-                   + forecastStep.ToString("000", CultureInfo.InvariantCulture)
+        let file = forecastFileName run forecastStep
         let parameters = [
             "file", file
             "subregion", "on"
@@ -101,8 +109,7 @@ module NoaaGfs =
             "toplat", invariant north
             yield! ["TMP"; "RH"; "HGT"; "UGRD"; "VGRD"; "TCDC"] |> List.map (fun field -> "var_" + field, "on")
             yield! pressureLevelsHpa |> List.map (fun pressure -> $"lev_{pressure}_mb", "on")
-            "dir", "/gfs." + run.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "/"
-                   + run.ToString("HH", CultureInfo.InvariantCulture) + "/atmos"
+            "dir", forecastDirectory run
         ]
         let builder = UriBuilder(baseUrl)
         builder.Query <- parameters |> List.map (fun (key, value) -> key + "=" + Uri.EscapeDataString value) |> String.concat "&"
@@ -188,7 +195,7 @@ module NoaaGfs =
         client: HttpClient,
         configured: IOptions<WeatherApiOptions>,
         sharedGate: UpstreamGate,
-        sharedCache: BoundedAsyncCache<Result<byte array, AppError>>,
+        sharedCache: BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, AppError>>,
         requestGate: NoaaGfsRequestGate,
         utcNow: unit -> DateTimeOffset) =
 
@@ -208,29 +215,32 @@ module NoaaGfs =
                     let load time = task {
                         let step = int (time - run).TotalHours
                         let uri = requestUri run step region options.NoaaGfsFilterUrl
-                        let key = "noaa-gfs-vertical|" + uri.AbsoluteUri
+                        let key = cacheKeyPrefix + uri.AbsoluteUri
                         let! cached = sharedCache.GetOrAdd(key, ct, fun token -> task {
                             try
-                                return! Upstream.executeWithAttemptGate
-                                    (fun attemptToken action -> requestGate.RunAsync(attemptToken, action))
-                                    sharedGate options client
-                                    (fun () -> new HttpRequestMessage(HttpMethod.Get, uri))
-                                    (fun response deadlineToken -> task {
-                                        if not response.IsSuccessStatusCode then
-                                            return Error(ProviderUnavailable "NOAA NOMADS returned an unsuccessful GFS response.")
-                                        else
-                                            return! readBoundedResponse response.Content options.MaxProviderResponseBytes deadlineToken
-                                    }) token
+                                let! response =
+                                    Upstream.executeWithAttemptGate
+                                        (fun attemptToken action -> requestGate.RunAsync(attemptToken, action))
+                                        sharedGate options client
+                                        (fun () -> new HttpRequestMessage(HttpMethod.Get, uri))
+                                        (fun response deadlineToken -> task {
+                                            if not response.IsSuccessStatusCode then
+                                                return Error(ProviderUnavailable "NOAA NOMADS returned an unsuccessful GFS response.")
+                                            else
+                                                let! bytes = readBoundedResponse response.Content options.MaxProviderResponseBytes deadlineToken
+                                                return bytes |> Result.bind (fun content ->
+                                                    Grib2.parseBytes content
+                                                    |> Result.map (fun file -> selectPressureFields (file.Messages |> List.collect _.Fields))
+                                                    |> Result.mapError (fun _ -> ProviderUnavailable "NOAA GFS returned undecodable pressure-level GRIB2 data."))
+                                        }) token
+                                return response
                             with
                             | :? OperationCanceledException when token.IsCancellationRequested -> return raise (OperationCanceledException(token))
                             | :? OperationCanceledException -> return Error(ProviderTimeout "NOAA GFS request timed out.")
                             | :? TimeoutException -> return Error(ProviderTimeout "NOAA GFS request timed out.")
                             | :? HttpRequestException -> return Error(ProviderUnavailable "NOAA NOMADS could not be reached.") })
-                        Telemetry.recordCache "weather" (cached.Disposition <> CacheMiss)
-                        return cached.Value |> Result.bind (fun bytes ->
-                            Grib2.parseBytes bytes
-                            |> Result.map (fun file -> selectPressureFields (file.Messages |> List.collect _.Fields))
-                            |> Result.mapError (fun _ -> ProviderUnavailable "NOAA GFS returned undecodable pressure-level GRIB2 data."))
+                        Telemetry.recordCache "noaa-gfs" (cached.Disposition <> CacheMiss)
+                        return cached.Value
                     }
                     match! loadForecastSteps load times [] with
                     | Error issue -> return Error issue
@@ -242,6 +252,51 @@ module NoaaGfs =
                             match state, item with
                             | Ok values, Ok value -> Ok(value :: values)
                             | Error issue, _ | _, Error issue -> Error issue) (Ok []) |> Result.map List.rev
+        }
+
+        let retrieveCached (samples: TimedSample list) (start: DateTimeOffset) (finish: DateTimeOffset) (ct: CancellationToken) = task {
+            ct.ThrowIfCancellationRequested()
+            match boundingBox samples with
+            | Error issue -> return Error issue
+            | Ok _ ->
+                let selectedRun =
+                    candidateRuns (utcNow())
+                    |> List.tryPick (fun run -> tryForecastSteps run start finish |> Result.toOption |> Option.map (fun times -> run, times))
+                match selectedRun with
+                | None -> return Error(MissingCoverage "NOAA GFS has no published run covering the atmospheric forecast window.")
+                | Some(run, times) ->
+                    let cachedByTime =
+                        times
+                        |> List.map (fun time ->
+                            let step = int (time - run).TotalHours
+                            let fileName = forecastFileName run step
+                            let directory = Uri.EscapeDataString(forecastDirectory run)
+                            let cached =
+                                sharedCache.GetCachedEntries(fun key ->
+                                    key.StartsWith(cacheKeyPrefix, StringComparison.Ordinal)
+                                    && key.Contains("file=" + fileName, StringComparison.Ordinal)
+                                    && key.Contains("dir=" + directory, StringComparison.Ordinal))
+                                |> List.choose (fun (_, result) -> Result.toOption result)
+                            time, cached)
+                    let wasCacheHit = cachedByTime |> List.exists (fun (_, fields) -> not fields.IsEmpty)
+                    if wasCacheHit then Telemetry.recordCache "noaa-gfs" true
+                    let profiles =
+                        samples
+                        |> List.map (fun sample ->
+                            let hours =
+                                cachedByTime
+                                |> List.choose (fun (time, fieldMaps) ->
+                                    fieldMaps
+                                    |> List.tryPick (fun fields ->
+                                        let hour = hourlyVertical sample time fields
+                                        if hour.Levels |> List.exists (fun level -> level.TemperatureC.IsSome && level.GeopotentialHeightM.IsSome) then
+                                            Some hour
+                                        else None))
+                            Weather.createVerticalSeries sample hours ["NOAA NOMADS"; "NOAA GFS"])
+                    return profiles |> List.fold (fun state item ->
+                        match state, item with
+                        | Ok values, Ok value -> Ok(value :: values)
+                        | Error issue, _ | _, Error issue -> Error issue) (Ok []) |> Result.map List.rev
         }
 
         let unavailable () = Task.FromResult(Error(ProviderUnavailable "NOAA GFS adapter supplies atmospheric profiles only."))
@@ -260,6 +315,12 @@ module NoaaGfs =
 
         interface Weather.IWeatherVerticalWindowProvider with
             member _.GetVerticalWindow(samples, start, finish, ct) = retrieve samples start finish ct
+
+        interface Weather.IWeatherCachedVerticalWindowProvider with
+            member _.GetVerticalWindowCached(samples, start, finish, ct) = retrieveCached samples start finish ct
+
+        interface Weather.IWeatherProviderIdentity with
+            member _.Name = "NOAA GFS"
 
         new(client, configured, gate, cache, requestGate) =
             NoaaGfsVerticalProvider(client, configured, gate, cache, requestGate, fun () -> DateTimeOffset.UtcNow)

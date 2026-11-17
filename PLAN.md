@@ -285,6 +285,17 @@ Implementation details and verification: [docs/forecast-service.md](docs/forecas
 
 **Done when:** an unavailable or incomplete atmospheric source can fall back across different forecast models and services without changing surface-weather selection.
 
+### Step 15 — Reduce meteogram generation latency
+
+- [x] Keep nine-day endpoint atmospheric charts on the primary profile service and DWD, then try cache-only NOAA spatial reuse without network access; return the best partial coverage with explicit gaps instead of waiting on slow global fallbacks.
+- [x] Use the full fallback chain for route arrival profiles, trying DWD before throttled NOAA and direct ECMWF.
+- [x] Cache decoded NOAA GRIB fields separately from ECMWF byte-range data; default to 256 entries so 73 time steps for start, destination, and route regions can be reused during chart recreation, with a configurable maximum of 512.
+- [x] Retain NOMADS' ten-second request spacing; keep variables and pressure levels bundled per forecast-hour file, and do not issue unsupported multi-hour or parallel fetches.
+- [x] Document expected cold-cache latency, cache limits, fallback behavior, and the configuration needed to disable each provider.
+- [x] Add timing metrics for each atmospheric fallback provider; keep live cold-versus-warm checks opt-in because they consume rate-limited provider quota.
+
+**Done when:** optional endpoint charts cannot hold up route creation for a nine-day NOAA download, repeated NOAA requests reuse decoded fields, and route-arrival fallback behavior remains explicit and cancellable.
+
 Recent client refinements:
 
 - [x] Request exactly 91 evenly spaced route weather samples, including endpoints, so the meteogram time/distance axis uses a constant point count with fewer provider coordinates.

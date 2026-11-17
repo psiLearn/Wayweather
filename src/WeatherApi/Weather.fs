@@ -65,8 +65,19 @@ module Weather =
     type IWeatherVerticalWindowProvider =
         abstract GetVerticalWindow: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
 
+    /// Retrieves a chart window using only quick profile sources; partial coverage is acceptable.
+    type IWeatherFastVerticalWindowProvider =
+        abstract GetVerticalWindowFast: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
+
+    /// Reads a vertical window from existing cache entries only and never performs network access.
+    type IWeatherCachedVerticalWindowProvider =
+        abstract GetVerticalWindowCached: TimedSample list * DateTimeOffset * DateTimeOffset * CancellationToken -> Task<Result<VerticalSeries list, AppError>>
+
     type IWeatherProviderSelection =
         abstract IsUsingEcmwfFallback: bool
+
+    type IWeatherProviderIdentity =
+        abstract Name: string
 
     /// Keeps one provider for the forecast after a transient primary-provider failure.
     type EcmwfFallbackWeatherProvider(primary: IWeatherProvider, fallback: IWeatherProvider) =
@@ -100,11 +111,29 @@ module Weather =
                     | _ -> Task.FromResult(Error(ProviderUnavailable "Weather provider does not supply vertical forecast windows."))
                 getWindow primary
 
+        interface IWeatherFastVerticalWindowProvider with
+            member _.GetVerticalWindowFast(samples, start, finish, ct) =
+                let getWindow (provider: IWeatherProvider) =
+                    match provider with
+                    | :? IWeatherVerticalWindowProvider as windowProvider -> windowProvider.GetVerticalWindow(samples, start, finish, ct)
+                    | _ -> Task.FromResult(Error(ProviderUnavailable "Weather provider does not supply vertical forecast windows."))
+                getWindow primary
+
+        interface IWeatherProviderIdentity with
+            member _.Name =
+                match primary with
+                | :? IWeatherProviderIdentity as identity -> identity.Name
+                | _ -> primary.GetType().Name
+
         interface IWeatherProviderSelection with
             member _.IsUsingEcmwfFallback = Threading.Volatile.Read(&fallbackSelected) = 1
 
     /// Keeps atmospheric failover independent from the selected surface-weather provider.
-    type VerticalFallbackWeatherProvider(primary: IWeatherProvider, fallbacks: IWeatherProvider list) =
+    type VerticalFallbackWeatherProvider(
+        primary: IWeatherProvider,
+        fastFallbacks: IWeatherProvider list,
+        fallbacks: IWeatherProvider list,
+        usePrimaryForFastWindow: bool) =
         let isRecoverable = function
             | ProviderUnavailable _ | ProviderTimeout _ | MissingCoverage _ -> true
             | _ -> false
@@ -148,18 +177,29 @@ module Weather =
                     | _ -> TimeSpan.Zero)
             match spans with [] -> TimeSpan.Zero | _ -> List.min spans
 
+        let providerName (provider: IWeatherProvider) =
+            match provider with
+            | :? IWeatherProviderIdentity as identity -> identity.Name
+            | _ -> provider.GetType().Name
+
+        let measureProvider (provider: IWeatherProvider) (operation: unit -> Task<Result<'value, AppError>>) = task {
+            let started = Diagnostics.Stopwatch.StartNew()
+            try return! operation ()
+            finally Telemetry.recordVerticalProviderDuration (providerName provider) started.Elapsed.TotalMilliseconds
+        }
+
         let rec tryVertical (samples: TimedSample list) (ct: CancellationToken) (remaining: IWeatherProvider list) (lastFailure: AppError option) = task {
             match remaining with
             | [] -> return Error(defaultArg lastFailure (ProviderUnavailable "No atmospheric fallback provider is configured."))
             | provider :: rest ->
-                match! provider.GetVertical(samples, ct) with
+                match! measureProvider provider (fun () -> provider.GetVertical(samples, ct)) with
                 | Ok values when hasUsableProfile samples values && hasArrivalCoverage samples values -> return Ok values
                 | Ok _ -> return! tryVertical samples ct rest (Some(MissingCoverage "Atmospheric provider does not bracket every requested arrival."))
                 | Error issue when isRecoverable issue -> return! tryVertical samples ct rest (Some issue)
                 | Error issue -> return Error issue
         }
 
-        let rec tryVerticalWindow (samples: TimedSample list) (start: DateTimeOffset) (finish: DateTimeOffset) (ct: CancellationToken)
+        let rec tryVerticalWindow (samples: TimedSample list) (start: DateTimeOffset) (finish: DateTimeOffset) (ct: CancellationToken) allowCacheOnly
             (remaining: IWeatherProvider list) (lastFailure: AppError option) (bestPartial: (TimeSpan * VerticalSeries list) option) = task {
             match remaining with
             | [] ->
@@ -167,9 +207,9 @@ module Weather =
                 | Some(_, values) -> return Ok values
                 | None -> return Error(defaultArg lastFailure (ProviderUnavailable "No atmospheric fallback provider is configured."))
             | provider :: rest ->
-                match provider with
-                | :? IWeatherVerticalWindowProvider as windowProvider ->
-                    match! windowProvider.GetVerticalWindow(samples, start, finish, ct) with
+                match allowCacheOnly, provider with
+                | true, (:? IWeatherCachedVerticalWindowProvider as cachedProvider) ->
+                    match! measureProvider provider (fun () -> cachedProvider.GetVerticalWindowCached(samples, start, finish, ct)) with
                     | Ok values when hasUsableProfile samples values ->
                         let span = windowCoverageSpan start finish values
                         if span >= finish - start then return Ok values
@@ -178,11 +218,25 @@ module Weather =
                                 match bestPartial with
                                 | Some(previousSpan, _) when previousSpan >= span -> bestPartial
                                 | _ -> Some(span, values)
-                            return! tryVerticalWindow samples start finish ct rest lastFailure best
-                    | Ok _ -> return! tryVerticalWindow samples start finish ct rest (Some(MissingCoverage "Atmospheric provider returned no usable temperature profile.")) bestPartial
-                    | Error issue when isRecoverable issue -> return! tryVerticalWindow samples start finish ct rest (Some issue) bestPartial
+                            return! tryVerticalWindow samples start finish ct true rest lastFailure best
+                    | Ok _ -> return! tryVerticalWindow samples start finish ct true rest (Some(MissingCoverage "Cached atmospheric data contains no usable temperature profile.")) bestPartial
+                    | Error issue when isRecoverable issue -> return! tryVerticalWindow samples start finish ct true rest (Some issue) bestPartial
                     | Error issue -> return Error issue
-                | _ -> return! tryVerticalWindow samples start finish ct rest lastFailure bestPartial
+                | _, (:? IWeatherVerticalWindowProvider as windowProvider) ->
+                    match! measureProvider provider (fun () -> windowProvider.GetVerticalWindow(samples, start, finish, ct)) with
+                    | Ok values when hasUsableProfile samples values ->
+                        let span = windowCoverageSpan start finish values
+                        if span >= finish - start then return Ok values
+                        else
+                            let best =
+                                match bestPartial with
+                                | Some(previousSpan, _) when previousSpan >= span -> bestPartial
+                                | _ -> Some(span, values)
+                            return! tryVerticalWindow samples start finish ct allowCacheOnly rest lastFailure best
+                    | Ok _ -> return! tryVerticalWindow samples start finish ct allowCacheOnly rest (Some(MissingCoverage "Atmospheric provider returned no usable temperature profile.")) bestPartial
+                    | Error issue when isRecoverable issue -> return! tryVerticalWindow samples start finish ct allowCacheOnly rest (Some issue) bestPartial
+                    | Error issue -> return Error issue
+                | _ -> return! tryVerticalWindow samples start finish ct allowCacheOnly rest lastFailure bestPartial
         }
 
         interface IWeatherProvider with
@@ -191,7 +245,15 @@ module Weather =
             member _.GetVertical(samples, ct) = tryVertical samples ct providers None
 
         interface IWeatherVerticalWindowProvider with
-            member _.GetVerticalWindow(samples, start, finish, ct) = tryVerticalWindow samples start finish ct providers None None
+            member _.GetVerticalWindow(samples, start, finish, ct) = tryVerticalWindow samples start finish ct false providers None None
+
+        interface IWeatherFastVerticalWindowProvider with
+            member _.GetVerticalWindowFast(samples, start, finish, ct) =
+                let fastProviders = if usePrimaryForFastWindow then primary :: fastFallbacks else fastFallbacks
+                tryVerticalWindow samples start finish ct true fastProviders None None
+
+        new(primary, fallbacks) = VerticalFallbackWeatherProvider(primary, [], fallbacks, true)
+        new(primary, fastFallbacks, fallbacks) = VerticalFallbackWeatherProvider(primary, fastFallbacks, fallbacks, true)
 
         interface IWeatherProviderSelection with
             member _.IsUsingEcmwfFallback =
@@ -653,3 +715,6 @@ module Weather =
                             else
                                 return Ok series
             }
+
+        interface IWeatherProviderIdentity with
+            member _.Name = "Open-Meteo/" + model

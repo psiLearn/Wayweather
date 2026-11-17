@@ -7,6 +7,7 @@ services:
       ASPNETCORE_URLS: http://0.0.0.0:5080
       WeatherApi__EcmwfFallbackEnabled: "false"
       WeatherApi__EcmwfVerticalFallbackEnabled: "false"
+      WeatherApi__NoaaGfsCacheEntries: "256"
     expose:
       - "5080"
     healthcheck:

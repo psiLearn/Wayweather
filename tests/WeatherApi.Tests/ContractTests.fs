@@ -100,6 +100,10 @@ let ``nullable response fields serialize as null with camelCase names`` () =
 let ``configuration defaults are valid and invalid limits are rejected`` () =
     let options = WeatherApiOptions()
     Assert.True(Configuration.isValid options)
+    Assert.Equal(256, options.NoaaGfsCacheEntries)
+    options.NoaaGfsCacheEntries <- 0
+    Assert.False(Configuration.isValid options)
+    options.NoaaGfsCacheEntries <- 256
     options.MaxSamples <- 1
     Assert.False(Configuration.isValid options)
     options.MaxSamples <- 200

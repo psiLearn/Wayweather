@@ -31,6 +31,18 @@ type BoundedAsyncCache<'value>(capacity: int, timeToLive: TimeSpan, clock: unit 
     member _.MissCount = Interlocked.Read(&misses)
     member _.EntryCount = values.Count
 
+    /// Returns live cached entries without invoking a factory or populating missing keys.
+    member _.GetCachedEntries(keyMatches: string -> bool) =
+        let now = clock ()
+        values
+        |> Seq.choose (fun item ->
+            let struct (value, expiresAt) = item.Value
+            if expiresAt > now && keyMatches item.Key then
+                Interlocked.Increment(&hits) |> ignore
+                Some(item.Key, value)
+            else None)
+        |> Seq.toList
+
     member this.GetOrAdd(key: string, token: CancellationToken, factory: CancellationToken -> Task<'value>) = task {
         token.ThrowIfCancellationRequested()
         let now = clock ()
@@ -154,6 +166,7 @@ module Telemetry =
     let private meter = new System.Diagnostics.Metrics.Meter("WeatherApi")
     let requestDuration = meter.CreateHistogram<double>("weatherapi.request.duration", "ms")
     let providerDuration = meter.CreateHistogram<double>("weatherapi.provider.duration", "ms")
+    let verticalProviderDuration = meter.CreateHistogram<double>("weatherapi.vertical_provider.duration", "ms")
     let cacheHits = meter.CreateCounter<int64>("weatherapi.cache.hits")
     let cacheMisses = meter.CreateCounter<int64>("weatherapi.cache.misses")
     let failures = meter.CreateCounter<int64>("weatherapi.failures")
@@ -166,5 +179,8 @@ module Telemetry =
     let recordCache (cacheName: string) (hit: bool) =
         if hit then cacheHits.Add(1L, KeyValuePair<string, obj>("cache", box cacheName))
         else cacheMisses.Add(1L, KeyValuePair<string, obj>("cache", box cacheName))
+
+    let recordVerticalProviderDuration (providerName: string) (durationMs: float) =
+        verticalProviderDuration.Record(durationMs, KeyValuePair<string, obj>("provider", box providerName))
 
     let recordFailure (providerName: string) = failures.Add(1L, KeyValuePair<string, obj>("provider", box providerName))

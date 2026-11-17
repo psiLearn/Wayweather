@@ -231,6 +231,10 @@ module ForecastService =
                                             return endpointForecasts
                                         else
                                             match env.WeatherProvider with
+                                            | :? Weather.IWeatherFastVerticalWindowProvider as provider ->
+                                                match! provider.GetVerticalWindowFast(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
+                                                | Ok profiles -> return attachPointProfiles windowSamples profiles endpointForecasts
+                                                | Error _ -> return endpointForecasts
                                             | :? Weather.IWeatherVerticalWindowProvider as provider ->
                                                 match! provider.GetVerticalWindow(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
                                                 | Ok profiles -> return attachPointProfiles windowSamples profiles endpointForecasts

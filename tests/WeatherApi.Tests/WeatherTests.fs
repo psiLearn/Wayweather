@@ -441,7 +441,7 @@ let ``vertical provider continues after NOAA cannot cover an antimeridian route`
     use handler = new Handler(fun _ _ -> failwith "NOAA must reject the antimeridian route before making a request.")
     use client = new HttpClient(handler)
     let options = Options.Create(WeatherApiOptions(MaxRetryAttempts = 0))
-    let cache = BoundedAsyncCache<Result<byte array, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> DateTimeOffset.UtcNow), Result.isOk)
+    let cache = BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> DateTimeOffset.UtcNow), Result.isOk)
     let noaa =
         NoaaGfs.NoaaGfsVerticalProvider(client, options, UpstreamGate 1, cache, NoaaGfsRequestGate())
         :> IWeatherProvider
@@ -561,6 +561,98 @@ let ``vertical window continues to the next source when the first has shorter co
     match! combined.GetVerticalWindow(requestedSamples, startUtc, finishUtc, CancellationToken.None) with
     | Ok profiles -> Assert.All(profiles, fun item -> Assert.Equal<string list>(["fallback"], item.Attribution))
     | Error issue -> failwithf "Expected the full-window fallback profile, got %A" issue
+}
+
+[<Fact>]
+let ``fast vertical window preserves best quick-source coverage without calling slow fallbacks`` () = task {
+    let startUtc = DateTimeOffset(2026, 11, 10, 21, 0, 0, TimeSpan.Zero)
+    let finishUtc = startUtc.AddDays 9.0
+    let windowSamples = samples |> List.map (fun item -> { item with ArrivalUtc = startUtc })
+    let makeProfiles attribution =
+        windowSamples
+        |> List.map (fun sample ->
+            createVerticalSeries sample
+                [{ TimeUtc = startUtc
+                   Levels = [
+                       { PressureHpa = 850; GeopotentialHeightM = Some 1500.0; TemperatureC = Some 8.0
+                         RelativeHumidityPercent = Some 60.0; WindSpeed = None; WindDirectionDegrees = None; CloudCoverPercent = None }
+                   ] }]
+                [attribution]
+            |> unwrap)
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "primary unavailable"))),
+            (fun _ _ _ -> Task.FromResult(Error(ProviderUnavailable "primary unavailable"))))
+        :> IWeatherProvider
+    let quickProfiles = makeProfiles "DWD ICON"
+    let quick =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Ok quickProfiles)),
+            (fun _ _ _ -> Task.FromResult(Ok quickProfiles)))
+        :> IWeatherProvider
+    let mutable slowFallbackCalled = false
+    let slow =
+        VerticalStubProvider(
+            (fun _ -> slowFallbackCalled <- true; Task.FromResult(Ok(quickProfiles |> List.map (fun profile -> profile)))),
+            (fun _ _ _ -> slowFallbackCalled <- true; Task.FromResult(Ok quickProfiles)))
+        :> IWeatherProvider
+    let combined = VerticalFallbackWeatherProvider(primary, [quick], [quick; slow])
+    let fastProvider = combined :> IWeatherFastVerticalWindowProvider
+
+    match! fastProvider.GetVerticalWindowFast(windowSamples, startUtc, finishUtc, CancellationToken.None) with
+    | Ok profiles -> Assert.Equal<TimedSample list>(windowSamples, profiles |> List.map _.Sample)
+    | Error issue -> failwithf "Expected partial fast-source coverage, got %A" issue
+    Assert.False slowFallbackCalled
+}
+
+[<Fact>]
+let ``fast windows use cached-only NOAA data while full windows retain live fallback`` () = task {
+    let startUtc = DateTimeOffset(2026, 11, 10, 21, 0, 0, TimeSpan.Zero)
+    let finishUtc = startUtc.AddDays 9.0
+    let windowSamples = samples |> List.map (fun item -> { item with ArrivalUtc = startUtc })
+    let profiles =
+        windowSamples
+        |> List.map (fun sample ->
+            createVerticalSeries sample
+                [{ TimeUtc = startUtc
+                   Levels = [
+                       { PressureHpa = 850; GeopotentialHeightM = Some 1500.0; TemperatureC = Some 8.0
+                         RelativeHumidityPercent = Some 60.0; WindSpeed = None; WindDirectionDegrees = None; CloudCoverPercent = None }
+                   ] }]
+                ["NOAA GFS"]
+            |> unwrap)
+    let primary =
+        VerticalStubProvider(
+            (fun _ -> Task.FromResult(Error(ProviderUnavailable "primary unavailable"))),
+            (fun _ _ _ -> Task.FromResult(Error(ProviderUnavailable "primary unavailable"))))
+        :> IWeatherProvider
+    let mutable cachedLookupCalled = false
+    let mutable liveLookupCalled = false
+    let cachedNoaa =
+        { new IWeatherProvider with
+            member _.GetSurface(_, _) = Task.FromResult(Error(ProviderUnavailable "surface unavailable"))
+            member _.GetSurfaceWindow(_, _, _, _) = Task.FromResult(Error(ProviderUnavailable "surface unavailable"))
+            member _.GetVertical(_, _) = Task.FromResult(Ok profiles)
+          interface IWeatherVerticalWindowProvider with
+            member _.GetVerticalWindow(_, _, _, _) =
+                liveLookupCalled <- true
+                Task.FromResult(Ok profiles)
+          interface IWeatherCachedVerticalWindowProvider with
+            member _.GetVerticalWindowCached(_, _, _, _) =
+                cachedLookupCalled <- true
+                Task.FromResult(Ok profiles) }
+    let combined = VerticalFallbackWeatherProvider(primary, [cachedNoaa], [cachedNoaa])
+    let fastProvider = combined :> IWeatherFastVerticalWindowProvider
+    let fullProvider = combined :> IWeatherVerticalWindowProvider
+
+    let! fastResult = fastProvider.GetVerticalWindowFast(windowSamples, startUtc, finishUtc, CancellationToken.None)
+    Assert.True(Result.isOk fastResult)
+    Assert.True cachedLookupCalled
+    Assert.False liveLookupCalled
+
+    let! fullResult = fullProvider.GetVerticalWindow(windowSamples, startUtc, finishUtc, CancellationToken.None)
+    Assert.True(Result.isOk fullResult)
+    Assert.True liveLookupCalled
 }
 
 [<Fact>]

@@ -126,7 +126,7 @@ let ``NOAA bounding box handles routes crossing the prime meridian`` () = task {
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)))
     use client = new HttpClient(handler)
     let options = Options.Create(WeatherApiOptions(MaxRetryAttempts = 0))
-    let cache = BoundedAsyncCache<Result<byte array, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> now), Result.isOk)
+    let cache = BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> now), Result.isOk)
     let provider =
         NoaaGfsVerticalProvider(client, options, UpstreamGate 1, cache, requestGate, (fun () -> now))
     let route: Domain.TimedSample list = [
@@ -161,7 +161,7 @@ let ``NOAA stops requesting forecast steps after the first upstream failure`` ()
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)))
     use client = new HttpClient(handler)
     let options = Options.Create(WeatherApiOptions(MaxRetryAttempts = 0))
-    let cache = BoundedAsyncCache<Result<byte array, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> now), Result.isOk)
+    let cache = BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, AppError>>(4, TimeSpan.FromMinutes 1.0, (fun () -> now), Result.isOk)
     let provider =
         NoaaGfsVerticalProvider(client, options, UpstreamGate 1, cache, requestGate, (fun () -> now))
     let route: Domain.TimedSample list = [
@@ -173,6 +173,46 @@ let ``NOAA stops requesting forecast steps after the first upstream failure`` ()
     | Error(ProviderUnavailable _) -> ()
     | result -> failwithf "Expected the stubbed missing NOAA file response, got %A" result
     Assert.Equal(1, requestCount)
+}
+
+[<Fact>]
+let ``NOAA cache retains decoded GRIB fields for repeated requests`` () = task {
+    let fixture = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "noaa-gfs-subregion.grib2"))
+    let fields =
+        match Grib2.parseBytes fixture with
+        | Ok file -> file.Messages |> List.collect _.Fields
+        | Error issue -> failwithf "Expected captured NOAA fields, got %A" issue
+    let field = fields |> List.tryHead |> Option.defaultWith (fun () -> failwith "Expected a captured field")
+    let run = DateTimeOffset(field.ReferenceTime, TimeSpan.Zero)
+    let validTime = DateTimeOffset(field.ValidTime, TimeSpan.Zero)
+    let now = run.AddHours 12.0
+    let mutable requestCount = 0
+    use handler = new Handler(fun _ ->
+        requestCount <- requestCount + 1
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = new ByteArrayContent(fixture))))
+    use client = new HttpClient(handler)
+    let options = Options.Create(WeatherApiOptions(MaxRetryAttempts = 0))
+    let cache = BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, AppError>>(128, TimeSpan.FromMinutes 30.0, (fun () -> now), Result.isOk)
+    let provider = NoaaGfsVerticalProvider(client, options, UpstreamGate 1, cache, NoaaGfsRequestGate(), fun () -> now)
+    let sample: Domain.TimedSample = {
+        Position = { Latitude = 52.52; Longitude = 13.405 }
+        Distance = 0.0<Domain.km>
+        TerrainElevation = None
+        ArrivalUtc = validTime
+    }
+    let destination = { sample with Position = { Latitude = 52.521; Longitude = 13.406 } }
+    let windowProvider = provider :> Weather.IWeatherVerticalWindowProvider
+    let cacheOnlyProvider = provider :> Weather.IWeatherCachedVerticalWindowProvider
+
+    let! route = windowProvider.GetVerticalWindow([sample; destination], validTime, validTime, CancellationToken.None)
+    let! cachedStart = cacheOnlyProvider.GetVerticalWindowCached([sample], validTime, validTime, CancellationToken.None)
+    let! cachedDestination = cacheOnlyProvider.GetVerticalWindowCached([destination], validTime, validTime, CancellationToken.None)
+
+    Assert.True(Result.isOk route)
+    Assert.True(Result.isOk cachedStart)
+    Assert.True(Result.isOk cachedDestination)
+    Assert.Equal(1, requestCount)
+    Assert.Equal(1, cache.EntryCount)
 }
 
 [<Fact>]
