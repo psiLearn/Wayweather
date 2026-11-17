@@ -23,6 +23,14 @@ type ForecastResult = {
     DestinationMeteogramUrl: string
 }
 
+type private PointMeteogram = {
+    Title: string
+    ViewerId: string
+    ButtonLabel: string
+    Url: string
+    AltText: string
+}
+
 type TimeMode = BrowserLocal | Utc
 type ForecastState = Editing | Submitting | Ready of ForecastResult | Failed of string
 
@@ -270,25 +278,33 @@ let private forecastPanel state dispatch =
                 Html.div [
                     prop.className "point-meteograms"
                     prop.children [
-                        for (title, viewerId, buttonLabel, url, alt) in [
-                            "Start location", "start-meteogram-viewer", "Toggle start meteogram fullscreen", forecast.StartMeteogramUrl, "Nine-day weather forecast at the route start"
-                            "Destination", "destination-meteogram-viewer", "Toggle destination meteogram fullscreen", forecast.DestinationMeteogramUrl, "Nine-day weather forecast at the destination, with estimated arrival time marked"
+                        for point in [
+                            { Title = "Start location"
+                              ViewerId = "start-meteogram-viewer"
+                              ButtonLabel = "Toggle start meteogram fullscreen"
+                              Url = forecast.StartMeteogramUrl
+                              AltText = "Nine-day weather forecast at the route start" }
+                            { Title = "Destination"
+                              ViewerId = "destination-meteogram-viewer"
+                              ButtonLabel = "Toggle destination meteogram fullscreen"
+                              Url = forecast.DestinationMeteogramUrl
+                              AltText = "Nine-day weather forecast at the destination, with estimated arrival time marked" }
                         ] do
                             Html.section [
-                                prop.id viewerId
+                                prop.id point.ViewerId
                                 prop.className "point-meteogram-card point-meteogram-viewer meteogram-viewer"
                                 prop.children [
                                     Html.button [
                                         prop.type' "button"
                                         prop.className "text-button fullscreen-button chart-fullscreen-button"
-                                        prop.ariaLabel buttonLabel
-                                        prop.onClick (fun _ -> BrowserInterop.toggleFullscreen viewerId |> ignore)
+                                        prop.ariaLabel point.ButtonLabel
+                                        prop.onClick (fun _ -> BrowserInterop.toggleFullscreen point.ViewerId |> ignore)
                                         prop.text "⛶ Fullscreen"
                                     ]
-                                    Html.h3 [ prop.text title ]
+                                    Html.h3 [ prop.text point.Title ]
                                     Html.img [
-                                        prop.src url
-                                        prop.alt alt
+                                        prop.src point.Url
+                                        prop.alt point.AltText
                                         prop.className "meteogram point-meteogram"
                                         prop.custom("onError", (fun _ -> dispatch ForecastImageFailed))
                                     ]
