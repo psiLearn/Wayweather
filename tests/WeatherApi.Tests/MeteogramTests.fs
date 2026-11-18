@@ -177,12 +177,23 @@ let ``renderer distinguishes rain snow and unclassified precipitation`` () =
     Assert.Contains(("unclassified", "#8a8f98"), bars)
 
 [<Fact>]
-let ``route and endpoint charts draw half the wind direction arrows evenly`` () =
+let ``endpoint charts match route wind arrow count when their series is denser`` () =
     let samples =
         [0 .. 90]
         |> List.map (fun index ->
             { sample index with
                 Surface = { (sample index).Surface with WindDirectionDegrees = Some(float (index % 360)) } })
+    let endpointSamples =
+        [0 .. 216]
+        |> List.map (fun index ->
+            let value = sample 0
+            { value with
+                RouteSample = {
+                    value.RouteSample with
+                        ArrivalUtc = departure.AddHours(float index)
+                        Distance = 0.0<km>
+                }
+            })
     let countWindArrows svg =
         let document = XDocument.Parse svg
         descendants "line" document
@@ -192,8 +203,8 @@ let ``route and endpoint charts draw half the wind direction arrows evenly`` () 
             |> Option.exists (fun attribute -> attribute.Value = "windDirection"))
         |> Array.length
     let value = forecast samples
-    let startPoint = { value.StartPointForecast with Samples = samples }
-    let destinationPoint = { value.DestinationPointForecast with Samples = samples }
+    let startPoint = { value.StartPointForecast with Samples = endpointSamples }
+    let destinationPoint = { value.DestinationPointForecast with Samples = endpointSamples }
 
     Assert.Equal(46, countWindArrows (Meteogram.render value))
     Assert.Equal(46, countWindArrows (Meteogram.renderPoint "Start" value startPoint None))

@@ -357,7 +357,7 @@ module Meteogram =
             else []
         [yield! frame; yield! precipitationLegend; yield! bars; yield! probabilityNodes; yield! noData]
 
-    let private windPanel samples =
+    let private windPanel (requestedArrowCount: int option) samples =
         let speedValues = seriesValues (fun sample -> sample.Surface.WindSpeed |> Option.map float) samples |> Array.choose id |> Array.toList
         let gustValues = seriesValues (fun sample -> sample.Surface.WindGusts |> Option.map float) samples |> Array.choose id |> Array.toList
         let range = numericRange (speedValues @ gustValues)
@@ -371,7 +371,9 @@ module Meteogram =
             |> Array.choose (fun (index, direction) ->
                 direction |> Option.map (fun degrees -> index, degrees))
         let arrowCount =
-            (directionSamples.Length + 1) / 2
+            requestedArrowCount
+            |> Option.map (min directionSamples.Length)
+            |> Option.defaultValue ((directionSamples.Length + 1) / 2)
         let selectedDirectionIndices =
             if arrowCount = directionSamples.Length then
                 [0 .. arrowCount - 1] |> Set.ofList
@@ -653,6 +655,7 @@ module Meteogram =
         HorizontalAxis: HorizontalAxis
         IncludeTerrain: bool
         IncludeAtmosphere: bool
+        WindArrowCount: int option
         DepartureUtc: DateTimeOffset option
         ArrivalUtc: DateTimeOffset option
         ArrivalWindow: ChartWindow option
@@ -667,6 +670,7 @@ module Meteogram =
         HorizontalAxis = RouteTravelTime
         IncludeTerrain = true
         IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
+        WindArrowCount = None
         DepartureUtc = None
         ArrivalUtc = None
         ArrivalWindow = None
@@ -688,6 +692,10 @@ module Meteogram =
         HorizontalAxis = ForecastDate
         IncludeTerrain = false
         IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
+        WindArrowCount =
+            forecast.Samples
+            |> List.sumBy (fun sample -> if sample.Surface.WindDirectionDegrees.IsSome then 1 else 0)
+            |> fun count -> Some((count + 1) / 2)
         DepartureUtc = forecast.Samples |> List.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc)
         ArrivalUtc = arrivalUtc
         ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
@@ -740,7 +748,7 @@ module Meteogram =
         let verticalDataAvailable = samples |> Array.exists (fun sample -> sample.VerticalProfile.IsSome)
         let verticalRequested = options.IncludeAtmosphere || verticalDataAvailable
         let surfacePanels =
-            [temperaturePanel samples; precipitationPanel samples; windPanel samples]
+            [temperaturePanel samples; precipitationPanel samples; windPanel options.WindArrowCount samples]
             @ (if options.IncludeTerrain then [elevationPanel samples] else [])
         let panels =
             surfacePanels
