@@ -3,6 +3,7 @@ namespace WeatherApi
 open System
 open System.Collections.Generic
 open System.Globalization
+open System.IO
 open System.Net.Http
 open System.Text.Json
 open System.Threading
@@ -283,6 +284,46 @@ module Weather =
             [ for name in ["temperature"; "relative_humidity"; "wind_speed"; "wind_direction"; "geopotential_height"; "cloud_cover"] do
                   yield $"{name}_{level}hPa" ])
     let private bad message = Error(ProviderUnavailable ("Weather response: " + message))
+    let private unsuccessfulResponse (response: HttpResponseMessage) (ct: CancellationToken) = task {
+        let maxDiagnosticBodyBytes = 4096L
+        let! body =
+            let content = response.Content
+            if isNull content
+               || not content.Headers.ContentLength.HasValue
+               || content.Headers.ContentLength.Value > maxDiagnosticBodyBytes then
+                Task.FromResult ""
+            else task {
+                try
+                    return! content.ReadAsStringAsync(ct)
+                with
+                | :? OperationCanceledException -> return raise (OperationCanceledException(ct))
+                | :? IOException
+                | :? HttpRequestException -> return ""
+            }
+        let providerReason =
+            try
+                use document = JsonDocument.Parse body
+                let root = document.RootElement
+                if root.ValueKind = JsonValueKind.Object then
+                    match root.TryGetProperty("reason") with
+                    | true, reason when reason.ValueKind = JsonValueKind.String ->
+                        let message = reason.GetString() |> Option.ofObj |> Option.map (String.filter (Char.IsControl >> not))
+                        message
+                    | _ -> None
+                else None
+            with :? JsonException -> None
+        let providerReason =
+            providerReason
+            |> Option.map _.Trim()
+            |> Option.filter (String.IsNullOrWhiteSpace >> not)
+            |> Option.map (fun message -> if message.Length > 300 then message.Substring(0, 300) else message)
+        let status = $"HTTP {int response.StatusCode} ({response.StatusCode})"
+        let message =
+            match providerReason with
+            | Some reason -> $"Weather provider returned {status}: {reason}"
+            | None -> $"Weather provider returned {status}."
+        return Error(ProviderUnavailable message)
+    }
     let private traverse parse values =
         List.fold (fun state value ->
             match state, parse value with
@@ -543,7 +584,8 @@ module Weather =
         match samples with
         | [] -> Error(Validation [{ Field = "samples"; Message = "Weather window must include at least one position." }])
         | _ when endUtc < startUtc -> Error(Validation [{ Field = "forecastWindow"; Message = "Forecast window end must not precede its start." }])
-        | _ when endUtc - startUtc > TimeSpan.FromDays(9.0) -> Error(Validation [{ Field = "forecastWindow"; Message = "Point forecast window cannot exceed nine days." }])
+        | _ when endUtc - startUtc > TimeSpan.FromDays(float options.ForecastHorizonDays) ->
+            Error(Validation [{ Field = "forecastWindow"; Message = $"Point forecast window cannot exceed {options.ForecastHorizonDays} days." }])
         | _ when endUtc > DateTimeOffset.MaxValue.AddHours(-1.0) -> Error(MissingCoverage "Forecast window exceeds the supported timestamp range.")
         | _ ->
             samples
@@ -603,7 +645,7 @@ module Weather =
                                 (fun () -> new HttpRequestMessage(HttpMethod.Get, uri))
                                 (fun response deadlineToken -> task {
                                     if not response.IsSuccessStatusCode then
-                                        return Error(ProviderUnavailable "Weather provider returned an unsuccessful HTTP response.")
+                                        return! unsuccessfulResponse response deadlineToken
                                     else
                                         let! body = response.Content.ReadAsStringAsync(deadlineToken)
                                         deadlineToken.ThrowIfCancellationRequested()
@@ -674,7 +716,7 @@ module Weather =
                             let startUtc = floorHour start
                             let endUtc = floorHour finish
                             if series |> List.exists (fun item -> not (coversWindow startUtc endUtc item.Hours)) then
-                                return Error(MissingCoverage "Weather provider did not cover the complete nine-day point forecast window.")
+                                return Error(MissingCoverage "Weather provider did not cover the complete requested point forecast window.")
                             else
                                 return Ok(series |> List.map (fun item -> { Position = item.Sample.Position; Hours = item.Hours }))
             }

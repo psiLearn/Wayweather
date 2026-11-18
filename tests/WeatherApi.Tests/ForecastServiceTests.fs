@@ -35,10 +35,12 @@ type private ElevationProvider(run: TimedSample list -> CancellationToken -> Tas
 
 type private WeatherProvider(
     run: TimedSample list -> CancellationToken -> Task<Result<Weather.SurfaceSeries list, AppError>>,
-    ?onFastVerticalWindow: unit -> unit) =
+    ?onFastVerticalWindow: unit -> unit,
+    ?onSurfaceWindow: DateTimeOffset -> DateTimeOffset -> unit) =
     interface Weather.IWeatherProvider with
         member _.GetSurface(samples, token) = run samples token
-        member _.GetSurfaceWindow(samples, _, _, token) = task {
+        member _.GetSurfaceWindow(samples, start, finish, token) = task {
+            onSurfaceWindow |> Option.iter (fun callback -> callback start finish)
             match! run samples token with
             | Error error -> return Error error
             | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)))
@@ -61,6 +63,7 @@ let private request = {
     IncludeVerticalProfile = false
     SampleCount = None
 }
+
 let private enrichment (samples: TimedSample list) : Elevation.EnrichedSample list =
     let provenance: Elevation.Provenance = {
         Provider = "Open-Meteo"
@@ -80,6 +83,55 @@ let private fixtureWeather samples token = task {
     use client = new HttpClient(handler)
     let provider = Weather.OpenMeteoWeatherProvider(client, Options.Create(options)) :> Weather.IWeatherProvider
     return! provider.GetSurface(samples, token)
+}
+
+[<Fact>]
+let ``endpoint charts use a nine-day window beginning before departure`` () = task {
+    let mutable requestedWindow = None
+    let elevation = ElevationProvider(fun samples _ -> Task.FromResult(Ok(enrichment samples))) :> Elevation.IElevationProvider
+    let weather = WeatherProvider(
+        fixtureWeather,
+        onSurfaceWindow = (fun start finish -> requestedWindow <- Some(start, finish))) :> Weather.IWeatherProvider
+    let env = Environment(options, elevation, weather, clock)
+    let! result = ForecastService.create env request CancellationToken.None
+    match result with
+    | Error error -> failwithf "Unexpected error: %A" error
+    | Ok _ ->
+        match requestedWindow with
+        | Some(start, finish) ->
+            Assert.Equal(clock.UtcNow, start)
+            Assert.Equal(start.AddDays 9.0, finish)
+            Assert.True(start < request.DepartureUtc)
+        | None -> failwith "Expected endpoint window request"
+}
+
+[<Fact>]
+let ``service rejects a destination arrival beyond the forecast horizon before provider work`` () = task {
+    let mutable elevationCalled = false
+    let mutable weatherCalled = false
+    let elevation = ElevationProvider(fun _ _ ->
+        elevationCalled <- true
+        Task.FromResult(Error(ProviderUnavailable "unexpected elevation request"))) :> Elevation.IElevationProvider
+    let weather = WeatherProvider(fun _ _ ->
+        weatherCalled <- true
+        Task.FromResult(Error(ProviderUnavailable "unexpected weather request"))) :> Weather.IWeatherProvider
+    let env = Environment(options, elevation, weather, clock)
+    let departure = clock.UtcNow.AddDays(float options.ForecastHorizonDays).AddHours 1.0
+    let! result = ForecastService.create env { request with DepartureUtc = departure } CancellationToken.None
+    Assert.False elevationCalled
+    Assert.False weatherCalled
+    match result with
+    | Error(Validation issues) ->
+        let route = Route.create (Route.samplingOptions options) { request with DepartureUtc = departure } |> Result.toOption
+        let horizonEnd = clock.UtcNow.AddDays(float options.ForecastHorizonDays)
+        let expectedLatest =
+            route
+            |> Option.map (fun value -> horizonEnd - TimeSpan.FromSeconds(float value.Duration))
+            |> Option.map (fun value -> value.ToString("yyyy-MM-dd HH:mm 'UTC'", Globalization.CultureInfo.InvariantCulture))
+        Assert.Contains(issues, fun issue ->
+            issue.Field = "departureTime"
+            && (expectedLatest |> Option.exists (fun time -> issue.Message.Contains($"depart by {time}"))))
+    | _ -> failwith "Expected destination horizon validation error"
 }
 [<Fact>]
 let ``service enriches times interpolates weather and combines provenance`` () = task {

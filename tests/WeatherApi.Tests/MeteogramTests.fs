@@ -283,7 +283,7 @@ let ``renderer keeps endpoint labels and series legends separated`` () =
     Assert.True(legendY "Gusts" > legendY "Wind speed")
 
 [<Fact>]
-let ``point meteograms cover nine days and destination marks estimated arrival`` () =
+let ``point meteograms cover nine days and mark departure and estimated arrival`` () =
     let times = [departure; departure.AddDays 4.5; departure.AddDays 9.0]
     let pointSamples =
         times
@@ -293,18 +293,22 @@ let ``point meteograms cover nine days and destination marks estimated arrival``
     let value = forecast [sample 0; sample 1]
     let startPoint = { value.StartPointForecast with StartUtc = departure; EndUtc = departure.AddDays 9.0; Samples = pointSamples }
     let destinationPoint = { value.DestinationPointForecast with StartUtc = departure; EndUtc = departure.AddDays 9.0; Samples = pointSamples; ArrivalUtc = Some(departure.AddDays 4.5) }
-    let startDocument = Meteogram.renderPoint "Start" value startPoint None |> XDocument.Parse
+    let startPoint = { startPoint with ArrivalUtc = destinationPoint.ArrivalUtc }
+    let startDocument = Meteogram.renderPoint "Start" value startPoint startPoint.ArrivalUtc |> XDocument.Parse
     let destinationDocument = Meteogram.renderPoint "Destination" value destinationPoint destinationPoint.ArrivalUtc |> XDocument.Parse
-    let markers =
-        descendants "line" destinationDocument
-        |> Array.filter (fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "destination-arrival"))
-    Assert.Empty(descendants "line" startDocument |> Array.filter (fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = "destination-arrival")))
-    let marker = Assert.Single markers
-    Assert.Equal("590", marker.Attribute(XName.Get "x1").Value)
-    Assert.Equal("142", marker.Attribute(XName.Get "y1").Value)
-    Assert.Equal("522", marker.Attribute(XName.Get "y2").Value)
-    Assert.Equal(destinationPoint.ArrivalUtc.Value.ToString("O"), marker.Attribute(XName.Get "data-arrival-utc").Value)
+    for document in [startDocument; destinationDocument] do
+        let marker series =
+            descendants "line" document
+            |> Array.filter (fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun attribute -> attribute.Value = series))
+            |> Assert.Single
+        let departureMarker = marker "route-departure"
+        let arrivalMarker = marker "destination-arrival"
+        Assert.Equal(departure.ToString("O"), departureMarker.Attribute(XName.Get "data-departure-utc").Value)
+        Assert.Equal(departure.AddDays(4.5).ToString("O"), arrivalMarker.Attribute(XName.Get "data-arrival-utc").Value)
+        Assert.Equal("142", departureMarker.Attribute(XName.Get "y1").Value)
+        Assert.Equal("522", arrivalMarker.Attribute(XName.Get "y2").Value)
     Assert.Contains(descendants "text" destinationDocument, fun node -> node.Value = "Destination location · nine-day weather forecast")
+    Assert.Contains(descendants "text" startDocument, fun node -> node.Value.Contains("Departure: 2026-10-20 21:00 UTC") && node.Value.Contains("Arrival: 2026-10-25 09:00 UTC"))
     for document in [startDocument; destinationDocument] do
         Assert.DoesNotContain(descendants "text" document, fun node -> node.Value = "Terrain")
         let surfaceFrames =
@@ -330,7 +334,7 @@ let ``endpoint meteograms include atmospheric plots and extend destination arriv
     let value = { value with Metadata = { value.Metadata with VerticalProfileHeightReference = Some Vertical.heightReference } }
     let startPoint = { value.StartPointForecast with Samples = pointSamples }
     let destinationPoint = { value.DestinationPointForecast with Samples = pointSamples; ArrivalUtc = Some(departure.AddDays 4.5) }
-    let startDocument = Meteogram.renderPoint "Start" value startPoint None |> XDocument.Parse
+    let startDocument = Meteogram.renderPoint "Start" value startPoint startPoint.ArrivalUtc |> XDocument.Parse
     let destinationDocument = Meteogram.renderPoint "Destination" value destinationPoint destinationPoint.ArrivalUtc |> XDocument.Parse
     for document in [startDocument; destinationDocument] do
         Assert.Contains(descendants "text" document, fun node -> node.Value = "Atmosphere")

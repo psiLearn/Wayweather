@@ -512,7 +512,8 @@ module EcmwfOpenData =
             }
             member _.GetSurfaceWindow(samples, start, finish, ct) = task {
                 if samples.IsEmpty then return Error(Validation [{ Field = "samples"; Message = "Weather window requires at least one position." }])
-                elif finish - start > TimeSpan.FromDays(9.0) then return Error(Validation [{ Field = "forecastWindow"; Message = "Point forecast window cannot exceed nine days." }])
+                elif finish - start > TimeSpan.FromDays(float options.ForecastHorizonDays) then
+                    return Error(Validation [{ Field = "forecastWindow"; Message = $"Point forecast window cannot exceed {options.ForecastHorizonDays} days." }])
                 else
                     match! retrieve samples start finish ct with
                     | Error issue -> return Error issue
@@ -540,8 +541,8 @@ module EcmwfOpenData =
                 ct.ThrowIfCancellationRequested()
                 if samples.IsEmpty then
                     return Error(Validation [{ Field = "samples"; Message = "Atmospheric forecast window requires at least one position." }])
-                elif finish - start > TimeSpan.FromDays 9.0 then
-                    return Error(Validation [{ Field = "forecastWindow"; Message = "Atmospheric forecast window cannot exceed nine days." }])
+                elif finish - start > TimeSpan.FromDays(float options.ForecastHorizonDays) then
+                    return Error(Validation [{ Field = "forecastWindow"; Message = $"Atmospheric forecast window cannot exceed {options.ForecastHorizonDays} days." }])
                 else return! retrieveVertical samples start finish ct
             }
 

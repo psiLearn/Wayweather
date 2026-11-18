@@ -8,6 +8,7 @@ open Microsoft.Extensions.Options
 type WeatherApiOptions() =
     member val MaxVertices = 10000 with get, set
     member val MaxSamples = 200 with get, set
+    member val ForecastHorizonDays = 14 with get, set
     member val MaxSampleDistanceKm = 1.0 with get, set
     member val MaxSampleIntervalMinutes = 15.0 with get, set
     member val ElevationBaseUrl = "https://api.open-meteo.com/v1/elevation" with get, set
@@ -57,6 +58,7 @@ module Configuration =
         [
             "MaxVertices", options.MaxVertices >= 2, "must be at least 2."
             "MaxSamples", options.MaxSamples >= 2, "must be at least 2."
+            "ForecastHorizonDays", options.ForecastHorizonDays >= 9 && options.ForecastHorizonDays <= 14, "must be between 9 and 14."
             "MaxSampleDistanceKm", positive options.MaxSampleDistanceKm, "must be positive and finite."
             "MaxSampleIntervalMinutes", positive options.MaxSampleIntervalMinutes, "must be positive and finite."
             "ElevationBaseUrl", httpsUrl options.ElevationBaseUrl, "must be an absolute HTTPS URL without user credentials."

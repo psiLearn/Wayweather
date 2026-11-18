@@ -636,6 +636,16 @@ module Meteogram =
         EndUtc: DateTimeOffset
     }
 
+    type private TimeMarkerKind = DepartureMarker | ArrivalMarker
+
+    type private TimeMarker = {
+        Label: string
+        Series: string
+        Color: string
+        LabelOffset: float
+        TimeAttribute: string
+    }
+
     type private ChartOptions = {
         Title: string
         Description: string
@@ -643,6 +653,7 @@ module Meteogram =
         HorizontalAxis: HorizontalAxis
         IncludeTerrain: bool
         IncludeAtmosphere: bool
+        DepartureUtc: DateTimeOffset option
         ArrivalUtc: DateTimeOffset option
         ArrivalWindow: ChartWindow option
     }
@@ -656,37 +667,73 @@ module Meteogram =
         HorizontalAxis = RouteTravelTime
         IncludeTerrain = true
         IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
+        DepartureUtc = None
         ArrivalUtc = None
         ArrivalWindow = None
     }
 
-    let private pointChartOptions (name: string) (forecast: Forecast) (pointForecast: PointForecast) arrivalUtc = {
-        Title = $"{name} location · nine-day weather forecast"
-        Description = $"Nine-day surface weather forecast for the {name.ToLowerInvariant()} route endpoint, with rain and snow shown in separate colors when the provider supplies phase data; unclassified precipitation is gray. An atmospheric profile is included when available. Times are UTC."
+    let private pointChartOptions (name: string) (forecast: Forecast) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) = {
+        Title =
+            if pointForecast.EndUtc - pointForecast.StartUtc = TimeSpan.FromDays 9.0 then
+                $"{name} location · nine-day weather forecast"
+            else $"{name} location · route endpoint forecast"
+        Description = $"Surface weather forecast for the {name.ToLowerInvariant()} route endpoint, limited to the configured provider horizon. Departure and estimated arrival times are marked when they are inside the plotted window. Rain and snow use separate colors when the provider supplies phase data; unclassified precipitation is gray. An atmospheric profile is included when available. Times are UTC."
         HeaderDetail =
+            let formatTime (time: DateTimeOffset) = time.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
+            let departure = forecast.Samples |> List.tryHead |> Option.map (fun sample -> formatTime sample.RouteSample.ArrivalUtc) |> Option.defaultValue "unavailable"
+            let arrival = arrivalUtc |> Option.map formatTime |> Option.defaultValue "unavailable"
             let start = pointForecast.StartUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             let finish = pointForecast.EndUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
-            $"Window: {start}–{finish} UTC"
+            $"Departure: {departure}    Arrival: {arrival}    Window: {start}–{finish} UTC"
         HorizontalAxis = ForecastDate
         IncludeTerrain = false
         IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
+        DepartureUtc = forecast.Samples |> List.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc)
         ArrivalUtc = arrivalUtc
         ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
     }
 
-    let private arrivalElements options finalPanelBottom =
-        match options.ArrivalUtc, options.ArrivalWindow with
-        | Some arrival, Some window when arrival >= window.StartUtc && arrival <= window.EndUtc && window.EndUtc > window.StartUtc ->
-            let ratio = (arrival.ToUniversalTime() - window.StartUtc).TotalSeconds / (window.EndUtc - window.StartUtc).TotalSeconds
+    let private timeMarkerOptions = function
+        | DepartureMarker -> {
+            Label = "Departure"
+            Series = "route-departure"
+            Color = "#2563eb"
+            LabelOffset = 14.0
+            TimeAttribute = "data-departure-utc"
+          }
+        | ArrivalMarker -> {
+            Label = "Arrival"
+            Series = "destination-arrival"
+            Color = "#c24132"
+            LabelOffset = 29.0
+            TimeAttribute = "data-arrival-utc"
+          }
+
+    let private timeMarker kind timestamp window finalPanelBottom =
+        let marker = timeMarkerOptions kind
+        match timestamp, window with
+        | Some time, Some chart when time >= chart.StartUtc && time <= chart.EndUtc && chart.EndUtc > chart.StartUtc ->
+            let ratio = (time.ToUniversalTime() - chart.StartUtc).TotalSeconds / (chart.EndUtc - chart.StartUtc).TotalSeconds
             let x = plotLeft + ratio * plotWidth
-            [ line x panelTop x finalPanelBottom "#c24132" 2.5
-                [attr "stroke-dasharray" "7 5"; attr "data-series" "destination-arrival"; attr "data-arrival-utc" (arrival.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))]
-              label (min (plotRight - 5.0) (x + 6.0)) (panelTop + 14.0) "Arrival" "#c24132" 11.0
-                [attr "data-series" "destination-arrival-label"] ]
-        | Some arrival, Some _ ->
-            [ label plotRight (panelTop - 10.0) "Arrival is outside this nine-day window" "#9b2c20" 11.0
-                [attr "text-anchor" "end"; attr "data-series" "destination-arrival-outside-window"; attr "data-arrival-utc" (arrival.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))] ]
+            let labelX, anchor = if x > plotRight - 75.0 then x - 6.0, "end" else x + 6.0, "start"
+            let utc = time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+            [ line x panelTop x finalPanelBottom marker.Color 2.5
+                [attr "stroke-dasharray" "7 5"; attr "data-series" marker.Series; attr marker.TimeAttribute utc]
+              label labelX (panelTop + marker.LabelOffset) marker.Label marker.Color 11.0
+                [attr "text-anchor" anchor; attr "data-series" (marker.Series + "-label"); attr marker.TimeAttribute utc] ]
+        | Some time, Some chart ->
+            let utc = time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+            let windowDescription =
+                if chart.EndUtc - chart.StartUtc = TimeSpan.FromDays 9.0 then "this nine-day window"
+                else "this provider forecast window"
+            [ label plotRight (panelTop - 10.0) ($"{marker.Label} is outside {windowDescription}") "#9b2c20" 11.0
+                [attr "text-anchor" "end"; attr "data-series" (marker.Series + "-outside-window"); attr marker.TimeAttribute utc] ]
         | _ -> []
+
+    let private routeTimeMarkers options finalPanelBottom =
+        let window = options.ArrivalWindow
+        timeMarker DepartureMarker options.DepartureUtc window finalPanelBottom
+        @ timeMarker ArrivalMarker options.ArrivalUtc window finalPanelBottom
 
     let private svgRoot (forecast: Forecast) (samples: ForecastSample array) (options: ChartOptions) =
         let ticks = axisTicks samples options.HorizontalAxis
@@ -740,7 +787,7 @@ module Meteogram =
                      ])
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)
-              yield! (arrivalElements options finalPanelBottom |> List.map box)
+              yield! (routeTimeMarkers options finalPanelBottom |> List.map box)
               box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])
               if verticalRequested then
                   box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
@@ -762,7 +809,7 @@ module Meteogram =
         let document = XDocument(svgRoot forecast samples (routeChartOptions forecast samples))
         document.ToString(SaveOptions.DisableFormatting)
 
-    /// Renders the nine-day forecast and optional atmospheric profile for one route endpoint.
+    /// Renders the provider-horizon forecast and optional atmospheric profile for one route endpoint.
     let renderPoint (name: string) (forecast: Forecast) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) =
         let samples = pointForecast.Samples |> List.toArray
         let options = pointChartOptions name forecast pointForecast arrivalUtc

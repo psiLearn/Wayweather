@@ -17,13 +17,35 @@ module ForecastService =
         Destination: PointForecast
     }
 
-    let private pointForecastWindow (departure: DateTimeOffset) =
-        let utcDeparture = departure.ToUniversalTime()
-        let startUtc = DateTimeOffset(utcDeparture.Year, utcDeparture.Month, utcDeparture.Day, utcDeparture.Hour, 0, 0, TimeSpan.Zero)
-        if startUtc > DateTimeOffset.MaxValue.AddDays(-9.0) then
-            Error(MissingCoverage "The nine-day endpoint forecast window exceeds the supported timestamp range.")
+    let private floorHour (time: DateTimeOffset) =
+        let utc = time.ToUniversalTime()
+        DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero)
+
+    let private ceilHour (time: DateTimeOffset) =
+        let roundedDown = floorHour time
+        if roundedDown = time.ToUniversalTime() then roundedDown else roundedDown.AddHours 1.0
+
+    let private pointForecastWindow (now: DateTimeOffset) (departure: DateTimeOffset) (arrival: DateTimeOffset) (horizonEnd: DateTimeOffset) =
+        let currentHour = floorHour now
+        let departureHour = floorHour departure
+        if departureHour <= DateTimeOffset.MinValue.AddDays 1.0 then
+            Error(MissingCoverage "The endpoint forecast window exceeds the supported timestamp range.")
         else
-            Ok { StartUtc = startUtc; EndUtc = startUtc.AddDays 9.0 }
+            let departureContextStart = departureHour.AddDays(-1.0)
+            let arrivalContextStart = (ceilHour arrival).AddDays(-9.0)
+            let latestWindowStart = horizonEnd.AddDays(-9.0)
+            let startUtc = max currentHour (min latestWindowStart (max departureContextStart arrivalContextStart))
+            let endUtc = startUtc.AddDays 9.0
+            if endUtc > horizonEnd then
+                Error(MissingCoverage "The provider forecast horizon cannot contain a nine-day endpoint window.")
+            else
+                Ok { StartUtc = startUtc; EndUtc = endUtc }
+
+    let private latestDeparture (horizonEnd: DateTimeOffset) (duration: float<s>) =
+        let duration = TimeSpan.FromSeconds(float duration)
+        let availableTimeline = horizonEnd - DateTimeOffset.MinValue
+        if duration > availableTimeline then None
+        else Some(horizonEnd - duration)
 
     type IClock =
         abstract UtcNow: DateTimeOffset
@@ -124,7 +146,7 @@ module ForecastService =
                 Error(ProviderUnavailable "Weather provider changed an endpoint position or order.")
             else
                 Ok {
-                    Start = createPointForecast first.Sample.Position first.Sample.TerrainElevation window.StartUtc window.EndUtc None startLocation
+                    Start = createPointForecast first.Sample.Position first.Sample.TerrainElevation window.StartUtc window.EndUtc (Some destination.ArrivalUtc) startLocation
                     Destination = createPointForecast destination.Position enrichedDestination.Sample.TerrainElevation window.StartUtc window.EndUtc (Some destination.ArrivalUtc) destinationLocation
                 }
         | _ -> Error(ProviderUnavailable "Weather provider returned an unexpected number of endpoint forecasts.")
@@ -203,7 +225,27 @@ module ForecastService =
             match Route.create (Route.samplingOptions options) request with
             | Error issue -> return Error issue
             | Ok route ->
-                match pointForecastWindow request.DepartureUtc with
+                let horizonEnd = floorHour (env.Clock.UtcNow.AddDays(float options.ForecastHorizonDays))
+                let pointWindowResult =
+                    match route.Samples |> List.tryLast with
+                    | None -> Error(ProviderUnavailable "The timed route did not include a destination sample.")
+                    | Some _ when request.DepartureUtc > DateTimeOffset.MaxValue.AddDays(-9.0) ->
+                        Error(MissingCoverage "The nine-day endpoint forecast window exceeds the supported timestamp range.")
+                    | Some destination when destination.ArrivalUtc > horizonEnd ->
+                        match latestDeparture horizonEnd route.Duration with
+                        | Some latest ->
+                            let latestText = latest.ToString("yyyy-MM-dd HH:mm 'UTC'", Globalization.CultureInfo.InvariantCulture)
+                            Error(Validation [ {
+                                Field = "departureTime"
+                                Message = $"Destination arrival exceeds the configured {options.ForecastHorizonDays}-day provider horizon. For this route, depart by {latestText}."
+                            } ])
+                        | None ->
+                            Error(Validation [ {
+                                Field = "averageSpeedKmh"
+                                Message = "The route duration exceeds the provider forecast horizon; no departure time fits this route."
+                            } ])
+                    | Some destination -> pointForecastWindow env.Clock.UtcNow request.DepartureUtc destination.ArrivalUtc horizonEnd
+                match pointWindowResult with
                 | Error issue -> return Error issue
                 | Ok window ->
                     match! env.ElevationProvider.Enrich(route.Samples, cancellationToken) with

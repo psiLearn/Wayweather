@@ -130,5 +130,5 @@ module HttpHandlers =
         }
 
     let getMeteogram (id: string) : HttpHandler = getSvg Meteogram.render id
-    let getStartMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Start" forecast forecast.StartPointForecast None) id
+    let getStartMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Start" forecast forecast.StartPointForecast forecast.StartPointForecast.ArrivalUtc) id
     let getDestinationMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Destination" forecast forecast.DestinationPointForecast forecast.DestinationPointForecast.ArrivalUtc) id

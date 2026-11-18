@@ -199,3 +199,13 @@ let ``configuration errors do not expose configured credentials`` () =
     options.ForecastBaseUrl <- "https://user:secret@example.com/forecast"
     let failures = Configuration.validate options
     Assert.Equal<string list>(["WeatherApi:ForecastBaseUrl must be an absolute HTTPS URL without user credentials."], failures)
+
+[<Theory>]
+[<InlineData(8, false)>]
+[<InlineData(9, true)>]
+[<InlineData(14, true)>]
+[<InlineData(15, false)>]
+let ``forecast horizon accepts only supported nine to fourteen day values`` days expectedValid =
+    let options = WeatherApiOptions()
+    options.ForecastHorizonDays <- days
+    Assert.Equal(expectedValid, Configuration.isValid options)

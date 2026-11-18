@@ -20,7 +20,7 @@ The elevation service uses Copernicus GLO-90 (2021 release), with 90 m resolutio
 
 Copernicus DEM uses EGM2008 heights and is a digital surface model: vegetation and structures can influence heights. It is not a surveyed trail surface. [Copernicus dataset description](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM).
 
-GFS has global coverage and a documented forecast horizon up to 16 days; pressure fields have roughly 25 km resolution. Native time spacing becomes coarser later in the forecast. Hourly API output must not be interpreted as independent hourly model predictions. Precipitation is the preceding hour's accumulation; probability is an ensemble-derived product. Surface elevation is used for downscaling. [GFS documentation](https://open-meteo.com/en/docs/gfs-api).
+GFS has global coverage and a documented forecast horizon up to 16 days; pressure fields have roughly 25 km resolution. Native time spacing becomes coarser later in the forecast. Hourly API output must not be interpreted as independent hourly model predictions. Precipitation is the preceding hour's accumulation; probability is an ensemble-derived product. Surface elevation is used for downscaling. The application defaults to a conservative 14-day `WeatherApi:ForecastHorizonDays` and validates it between 9 and 14 days, below the documented maxima of the configured providers. Route destination arrivals beyond this limit are rejected before any provider requests. [GFS documentation](https://open-meteo.com/en/docs/gfs-api).
 
 ## Recorded live results
 

@@ -19,6 +19,13 @@ type private Handler(send: HttpRequestMessage -> CancellationToken -> Task<HttpR
     inherit HttpMessageHandler()
     override _.SendAsync(request, token) = send request token
 
+type private UnreadableContent() =
+    inherit HttpContent()
+    override _.SerializeToStreamAsync(_, _) = Task.FromException(IOException "The response body could not be read.")
+    override _.TryComputeLength(length: byref<int64>) =
+        length <- 32L
+        true
+
 let private fixture () = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "surface.json"))
 let private jsonResponse body = new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(body))
 let private sample latitude longitude : TimedSample = {
@@ -30,6 +37,10 @@ let private samples = [sample 52.52 13.405; sample 47.421 10.985]
 let private unwrap = function Ok value -> value | Error issue -> failwithf "Unexpected error: %A" issue
 let private first = function value :: _ -> value | [] -> failwith "Expected a nonempty test result"
 let private provider client = OpenMeteoWeatherProvider(client, Options.Create(WeatherApiOptions())) :> IWeatherProvider
+let private providerWithoutRetries client =
+    let options = WeatherApiOptions()
+    options.MaxRetryAttempts <- 0
+    OpenMeteoWeatherProvider(client, Options.Create(options)) :> IWeatherProvider
 
 type private VerticalStubProvider(
     vertical: TimedSample list -> Task<Result<VerticalSeries list, AppError>>,
@@ -414,8 +425,34 @@ let ``cancellation propagates into request`` () = task {
 let ``provider HTTP failure is explicit`` () = task {
     use handler = new Handler(fun _ _ -> Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)))
     use client = new HttpClient(handler)
-    let! result = (provider client).GetSurface(samples, CancellationToken.None)
+    let! result = (providerWithoutRetries client).GetSurface(samples, CancellationToken.None)
     match result with Error(ProviderUnavailable _) -> () | _ -> failwith "Expected provider error"
+}
+
+[<Fact>]
+let ``provider HTTP failure includes a bounded JSON reason`` () = task {
+    let content = new StringContent("""{"reason":"rate limit exceeded"}""")
+    use handler = new Handler(fun _ _ -> Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests, Content = content)))
+    use client = new HttpClient(handler)
+    let! result = (providerWithoutRetries client).GetSurface(samples, CancellationToken.None)
+    match result with
+    | Error(ProviderUnavailable message) ->
+        Assert.Contains("HTTP 429", message)
+        Assert.Contains("rate limit exceeded", message)
+    | _ -> failwith "Expected provider error with status and reason"
+}
+
+[<Fact>]
+let ``unreadable provider error body falls back to its HTTP status`` () = task {
+    let content = new UnreadableContent()
+    use handler = new Handler(fun _ _ -> Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable, Content = content)))
+    use client = new HttpClient(handler)
+    let! result = (providerWithoutRetries client).GetSurface(samples, CancellationToken.None)
+    match result with
+    | Error(ProviderUnavailable message) ->
+        Assert.Contains("HTTP 503", message)
+        Assert.DoesNotContain("could not be read", message)
+    | _ -> failwith "Expected provider status error despite unreadable body"
 }
 
 [<Fact>]

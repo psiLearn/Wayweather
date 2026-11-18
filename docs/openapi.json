@@ -116,7 +116,7 @@
         "operationId": "getStartMeteogram",
         "summary": "Render the nine-day start-location meteogram as SVG",
         "responses": {
-          "200": { "description": "Surface weather at the route start for the nine days from the selected departure hour.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } },
+          "200": { "description": "Nine-day surface weather at the route start. The window starts before departure where provider coverage allows and shifts to include arrival when possible; departure and arrival are marked when they fall within the window.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } },
           "404": { "$ref": "#/components/responses/ForecastNotFound" }
         }
       }
@@ -127,7 +127,7 @@
         "operationId": "getDestinationMeteogram",
         "summary": "Render the nine-day destination meteogram as SVG",
         "responses": {
-          "200": { "description": "Surface weather at the destination for the nine days from departure; a vertical line marks estimated arrival.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } },
+          "200": { "description": "Nine-day surface weather at the destination. The window starts before departure where provider coverage allows and shifts to include arrival when possible; departure and arrival are marked when they fall within the window.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } },
           "404": { "$ref": "#/components/responses/ForecastNotFound" }
         }
       }
@@ -164,7 +164,7 @@
         "required": ["path", "departureTime", "averageSpeedKmh"],
         "properties": {
           "path": { "$ref": "#/components/schemas/LineString" },
-          "departureTime": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,7})?(?:Z|[+-]\\d{2}:\\d{2})$", "description": "Timestamp with seconds and Z or an explicit offset; normalized to UTC." },
+          "departureTime": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,7})?(?:Z|[+-]\\d{2}:\\d{2})$", "description": "Timestamp with seconds and Z or an explicit offset; normalized to UTC. Destination arrival (departure plus estimated travel time) must fit within WeatherApi:ForecastHorizonDays." },
           "averageSpeedKmh": { "type": "number", "exclusiveMinimum": 0, "description": "Assumed constant speed in kilometres per hour." },
           "includeVerticalProfile": { "type": "boolean", "default": false },
           "sampleCount": { "type": "integer", "minimum": 2, "maximum": 200, "description": "Optional exact number of evenly spaced route weather samples, including both endpoints; must not exceed configured MaxSamples." }
