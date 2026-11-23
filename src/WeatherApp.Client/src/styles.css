@@ -163,7 +163,7 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 54px); line-height: 1.08; letter-spa
 .forecast-stats span { margin-bottom: 5px; color: var(--ink-faint); font-size: 9px; font-weight: 700; letter-spacing: .7px; }
 .forecast-stats strong { color: var(--ink); font-size: 12px; }
 .meteogram { width: 100%; height: auto; margin-top: 17px; border: 1px solid var(--line); border-radius: 8px; background: white; }
-.point-meteograms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+.point-meteograms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 18px; }
 .point-meteogram-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-muted); }
 .point-meteogram-card h3 { margin: 0; font-size: 13px; }
 .point-meteogram { margin-top: 2px; }
@@ -198,7 +198,6 @@ footer span:first-child { font-weight: 700; letter-spacing: 1px; }
   .topbar-caption { display: none; }
   .topbar-right { gap: 0; }
   .main-layout { padding: 30px 14px 48px; }
-  .point-meteograms { grid-template-columns: minmax(0, 1fr); }
   h1 { font-size: 39px; }
   .field-grid { grid-template-columns: 1fr; gap: 12px; }
   .map-toolbar { align-items: flex-start; flex-direction: column; gap: 10px; padding: 12px; }

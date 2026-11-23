@@ -7,7 +7,10 @@ const forecast = {
   metadata: {
     provider: "Open-Meteo",
     model: "gfs_global",
-    attribution: ["Weather data provider"]
+    attribution: [
+      "Open-Meteo", "NOAA GFS", "Copernicus DEM", "ECMWF Open Data", "IFS",
+      "GEFS precipitation probability", "DWD ICON Seamless", "CC-BY-4.0", "Weather model: custom"
+    ]
   },
   resultUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b",
   meteogramUrl: "/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg",
@@ -81,6 +84,26 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
 
   await expect(page.getByRole("heading", { name: "Weather along your route" })).toBeVisible();
   await expect(page.getByRole("link", { name: "View JSON" })).toHaveAttribute("href", /api\/v1\/route-forecasts/);
+  await expect(page.getByRole("link", { name: "Open-Meteo", exact: true }))
+    .toHaveAttribute("href", "https://open-meteo.com/");
+  await expect(page.getByRole("link", { name: "NOAA GFS", exact: true }))
+    .toHaveAttribute("href", "https://nomads.ncep.noaa.gov/");
+  await expect(page.getByRole("link", { name: "Copernicus DEM", exact: true }))
+    .toHaveAttribute("href", /dataspace\.copernicus\.eu/);
+  await expect(page.getByRole("link", { name: "ECMWF Open Data", exact: true }))
+    .toHaveAttribute("href", /ecmwf\.int/);
+  await expect(page.getByRole("link", { name: "IFS", exact: true }))
+    .toHaveAttribute("href", /ecmwf\.int/);
+  await expect(page.getByRole("link", { name: "GEFS precipitation probability", exact: true }))
+    .toHaveAttribute("href", "https://nomads.ncep.noaa.gov/");
+  await expect(page.getByRole("link", { name: "DWD ICON Seamless", exact: true }))
+    .toHaveAttribute("href", /open-meteo\.com\/en\/docs\/dwd-api/);
+  await expect(page.getByRole("link", { name: "CC-BY-4.0", exact: true }))
+    .toHaveAttribute("href", "https://creativecommons.org/licenses/by/4.0/");
+  await expect(page.getByText("Weather model: custom", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Weather model: custom", exact: true })).toHaveCount(0);
+  expect(await page.locator(".point-meteograms").evaluate((element) =>
+    getComputedStyle(element).gridTemplateColumns.split(" ").length)).toBe(1);
   await expect(page.locator(".route-meteogram")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Start location" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Destination" })).toBeVisible();

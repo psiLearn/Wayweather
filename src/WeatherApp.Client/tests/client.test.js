@@ -45,6 +45,7 @@ test("forecast submission sends GeoJSON and maps the API response URLs", async (
   });
   assert.equal(result.TotalDistanceKm, 12.5);
   assert.equal(result.Model, "gfs_global");
+  assert.deepEqual(result.Attribution, ["Weather source"]);
   assert.equal(result.ResultUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b");
   assert.equal(result.MeteogramUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/meteogram.svg");
   assert.equal(result.StartMeteogramUrl, "http://localhost:5080/api/v1/route-forecasts/b2819d61-2284-4a4e-a279-0e895a72804b/start-meteogram.svg");

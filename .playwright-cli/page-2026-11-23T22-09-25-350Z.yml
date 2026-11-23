@@ -1,0 +1,105 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - link "↗ Wayweather" [ref=e5] [cursor=pointer]:
+      - /url: /
+      - generic [ref=e6]: ↗
+      - generic [ref=e7]: Wayweather
+    - generic [ref=e8]:
+      - generic [ref=e9]: PLAN YOUR JOURNEY
+      - button "Switch to dark theme" [ref=e10] [cursor=pointer]: ☾ Dark
+  - main [ref=e11]:
+    - generic [ref=e12]:
+      - generic [ref=e13]:
+        - paragraph [ref=e14]: ROUTE WEATHER PLANNER
+        - heading "See the weather along the way." [level=1] [ref=e15]: See the weatheralong the way.
+        - paragraph [ref=e16]: Draw your route, set when you leave and how fast you travel. Get a weather timeline for the journey.
+      - generic [ref=e17]:
+        - generic [ref=e18]:
+          - generic [ref=e19]:
+            - generic [ref=e20]: ⌖
+            - generic [ref=e21]:
+              - strong [ref=e22]: Draw your route
+              - generic [ref=e23]: Click the map to add points
+          - generic [ref=e24]:
+            - button "Center map on my current position" [ref=e25] [cursor=pointer]:
+              - generic [ref=e26]: My location
+            - generic [ref=e27] [cursor=pointer]:
+              - generic [ref=e28]: Import
+              - button "Import route file" [ref=e30]
+            - button "Save" [ref=e31] [cursor=pointer]
+            - button "Undo" [ref=e33] [cursor=pointer]
+            - button "Reverse route direction" [ref=e35] [cursor=pointer]:
+              - generic [ref=e36]: Reverse
+            - button "Fit route on map" [ref=e37] [cursor=pointer]:
+              - generic [ref=e38]: Fit route
+            - button "Clear" [ref=e39] [cursor=pointer]
+            - button "Toggle map fullscreen" [ref=e41] [cursor=pointer]:
+              - generic [ref=e42]: Map
+        - generic "Route map. Focus and press Enter to add a point at the map center." [active] [ref=e43]:
+          - generic:
+            - generic:
+              - button "1" [ref=e105] [cursor=pointer]
+              - button "2" [ref=e107] [cursor=pointer]
+          - generic:
+            - generic [ref=e44]:
+              - button "Zoom in" [ref=e45] [cursor=pointer]: +
+              - button "Zoom out" [ref=e46] [cursor=pointer]: −
+            - generic [ref=e47]:
+              - link "Leaflet" [ref=e48] [cursor=pointer]:
+                - /url: https://leafletjs.com
+              - text: "| ©"
+              - link "OpenStreetMap contributors" [ref=e53] [cursor=pointer]:
+                - /url: https://www.openstreetmap.org/copyright
+        - generic [ref=e109]:
+          - generic [ref=e110]: ROUTE LENGTH
+          - strong [ref=e111]: 0.01 km
+          - generic [ref=e112]: 2 points · 91 forecast samples
+        - status [ref=e113]: 2 route point(s), in travel order. Use Reverse to swap travel direction. Focus the map and press Enter to add its center.
+        - list "Route points in travel order" [ref=e114]:
+          - listitem [ref=e115]: 52.52011, 13.40504
+          - listitem [ref=e116]: 52.51998, 13.40504
+      - paragraph [ref=e56]:
+        - generic [ref=e57]: ⓘ
+        - text: The drawn line is used as provided; it is not snapped to roads or trails.
+      - generic [ref=e58]:
+        - generic [ref=e59]:
+          - generic [ref=e60]: "01"
+          - generic [ref=e61]:
+            - heading "Journey details" [level=2] [ref=e62]
+            - text: Set your departure and pace
+        - generic [ref=e63]:
+          - generic [ref=e64]:
+            - generic [ref=e65]: Departure date & time
+            - textbox "Departure date & time" [ref=e66]: 2026-11-24T01:00
+          - generic [ref=e67]:
+            - generic [ref=e68]: Time zone
+            - combobox "Time zone" [ref=e69]:
+              - option "Europe/Berlin (UTC+01:00)" [selected]
+              - option "UTC"
+          - generic [ref=e70]:
+            - generic [ref=e71]: Average speed
+            - generic [ref=e72]:
+              - spinbutton "Average speed km/h" [ref=e73]: "5"
+              - generic [ref=e74]: km/h
+        - generic [ref=e75] [cursor=pointer]:
+          - checkbox "Include atmospheric profile Add the 3D temperature cross-section where available" [checked] [ref=e76]
+          - generic [ref=e77]:
+            - strong [ref=e78]: Include atmospheric profile
+            - generic [ref=e79]: Add the 3D temperature cross-section where available
+        - generic [ref=e80]:
+          - paragraph [ref=e82]: Travel time assumes a constant speed throughout.
+          - button "Get route forecast →" [ref=e84] [cursor=pointer]:
+            - generic [ref=e85]: Get route forecast
+            - generic [ref=e86]: →
+    - complementary [ref=e87]:
+      - generic [ref=e88]: ◷
+      - paragraph [ref=e89]: A FORECAST THAT MOVES WITH YOU
+      - heading "Every point has a time." [level=2] [ref=e90]
+      - paragraph [ref=e91]: Weather is matched to each location using your estimated arrival time, so the forecast follows your journey.
+      - generic [ref=e92]:
+        - generic [ref=e93]: Departure
+        - generic [ref=e95]: Along the route
+        - generic [ref=e97]: Arrival
+  - contentinfo [ref=e99]:
+    - generic [ref=e100]: WAYWEATHER
+    - generic [ref=e101]: Weather data by Open-Meteo · Map © OpenStreetMap contributors

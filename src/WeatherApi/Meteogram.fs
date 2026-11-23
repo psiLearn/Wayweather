@@ -445,7 +445,7 @@ module Meteogram =
             |> Array.toList
         let values = speedValues @ gustValues @ componentValues
         let hasDirection = samples |> Array.exists (fun sample -> sample.Surface.WindDirectionDegrees.IsSome)
-        panel 2 "Wind" "m/s; arrows show direction from" values (not (List.isEmpty values) || hasDirection)
+        panel 2 "Wind" "m/s" values (not (List.isEmpty values) || hasDirection)
             (fun _ _ -> zeroLine 2 "wind" range @ speedNodes @ gustNodes @ componentNodes @ directions)
 
     let private elevationPanel samples =

@@ -16,7 +16,7 @@ type ForecastResult = {
     DurationSeconds: float
     Provider: string
     Model: string
-    Attribution: string
+    Attribution: string array
     ResultUrl: string
     MeteogramUrl: string
     StartMeteogramUrl: string
@@ -208,6 +208,23 @@ let private identifiedDiv (id: string) (className: string) (children: ReactEleme
     Html.div [ prop.id id; prop.className className; prop.children children ]
 let private span (className: string) (value: string) = Html.span [ prop.className className; prop.text value ]
 
+let private attributionUrl source =
+    match source with
+    | "Open-Meteo" -> Some "https://open-meteo.com/"
+    | "Copernicus DEM" -> Some "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"
+    | "ECMWF Open Data"
+    | "IFS" -> Some "https://www.ecmwf.int/en/forecasts/datasets/open-data-0"
+    | "NOAA GFS"
+    | "GEFS precipitation probability" -> Some "https://nomads.ncep.noaa.gov/"
+    | "DWD ICON Seamless" -> Some "https://open-meteo.com/en/docs/dwd-api"
+    | "CC-BY-4.0" -> Some "https://creativecommons.org/licenses/by/4.0/"
+    | _ -> None
+
+let private attributionLink (source: string) =
+    match attributionUrl source with
+    | Some url -> Html.a [ prop.href url; prop.target "_blank"; prop.rel "noopener noreferrer"; prop.text source ]
+    | None -> Html.span [ prop.text source ]
+
 let private formatOffset minutes =
     let sign = if minutes < 0 then "−" else "+"
     let absolute = abs minutes
@@ -259,6 +276,16 @@ let private forecastPanel state dispatch =
                     div "" [ span "" "DISTANCE"; Html.strong [ prop.text $"{forecast.TotalDistanceKm:F1} km" ] ]
                     div "" [ span "" "ESTIMATED TIME"; Html.strong [ prop.text (formatDuration forecast.DurationSeconds) ] ]
                     div "" [ span "" "MODEL"; Html.strong [ prop.text forecast.Model ] ]
+                ]
+                Html.p [
+                    prop.className "attribution"
+                    prop.children [
+                        Html.text $"Weather: {forecast.Provider}"
+                        if forecast.Attribution.Length > 0 then Html.text " · "
+                        for index, source in forecast.Attribution |> Array.indexed do
+                            if index > 0 then Html.text ", "
+                            attributionLink source
+                    ]
                 ]
                 identifiedDiv "meteogram-viewer" "meteogram-viewer" [
                     Html.button [
@@ -312,7 +339,6 @@ let private forecastPanel state dispatch =
                             ]
                     ]
                 ]
-                text "attribution" $"Weather: {forecast.Provider} · {forecast.Attribution}"
             ]
         ]
 
@@ -569,7 +595,7 @@ let private view (model: Model) dispatch =
             Html.footer [
                 prop.children [
                     span "" "WAYWEATHER"
-                    span "" "Weather data by Open-Meteo · Map © OpenStreetMap contributors"
+                    span "" "Weather providers are credited with each forecast · Map © OpenStreetMap contributors"
                 ]
             ]
         ]
