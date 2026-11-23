@@ -78,7 +78,7 @@ let client_accepts_positive_invariant_speed_values value expected =
 [<InlineData("0")>]
 [<InlineData("-2")>]
 [<InlineData("0.09")>]
-[<InlineData("100.1")>]
+[<InlineData("1000.1")>]
 [<InlineData("NaN")>]
 [<InlineData("Infinity")>]
 let client_rejects_invalid_speed_values value =

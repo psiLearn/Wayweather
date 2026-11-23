@@ -8,6 +8,9 @@ type Position = {
 }
 
 module Planner =
+    let minimumSpeedKmh = 0.1
+    let maximumSpeedKmh = 1000.0
+
     let private finite value = not (Double.IsNaN value || Double.IsInfinity value)
 
     let validateRoute (positions: Position list) =
@@ -35,8 +38,8 @@ module Planner =
             && value |> Seq.forall (fun character -> (character >= '0' && character <= '9') || character = '.')
         let hasSingleDecimal = value |> Seq.filter ((=) '.') |> Seq.length <= 1
         match isNumeric && hasSingleDecimal, Double.TryParse(value, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture) with
-        | true, (true, speed) when finite speed && speed >= 0.1 && speed <= 100.0 -> Ok speed
-        | _ -> Error "Enter a speed from 0.1 to 100 km/h."
+        | true, (true, speed) when finite speed && speed >= minimumSpeedKmh && speed <= maximumSpeedKmh -> Ok speed
+        | _ -> Error $"Enter a speed from {minimumSpeedKmh} to {maximumSpeedKmh} km/h."
 
     let private tryPart (value: string) start length =
         match Int32.TryParse(value.Substring(start, length)) with

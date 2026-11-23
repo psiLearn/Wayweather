@@ -165,7 +165,7 @@
         "properties": {
           "path": { "$ref": "#/components/schemas/LineString" },
           "departureTime": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,7})?(?:Z|[+-]\\d{2}:\\d{2})$", "description": "Timestamp with seconds and Z or an explicit offset; normalized to UTC. Destination arrival (departure plus estimated travel time) must fit within WeatherApi:ForecastHorizonDays." },
-          "averageSpeedKmh": { "type": "number", "exclusiveMinimum": 0, "description": "Assumed constant speed in kilometres per hour." },
+          "averageSpeedKmh": { "type": "number", "minimum": 0.1, "maximum": 1000, "description": "Assumed constant speed in kilometres per hour; values from 0.1 through 1000 are accepted." },
           "includeVerticalProfile": { "type": "boolean", "default": false },
           "sampleCount": { "type": "integer", "minimum": 2, "maximum": 200, "description": "Optional exact number of evenly spaced route weather samples, including both endpoints; must not exceed configured MaxSamples." }
         },

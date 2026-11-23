@@ -22,6 +22,14 @@ let ``valid request preserves coordinates and converts departure to UTC`` () =
         Assert.True(request.IncludeVerticalProfile)
     | Error error -> failwithf "Unexpected error: %A" error
 
+[<Fact>]
+let ``request accepts the maximum average speed`` () =
+    let json = validJson.Replace("\"averageSpeedKmh\":5", "\"averageSpeedKmh\":1000")
+
+    match parseRequest 10000 json with
+    | Ok request -> Assert.Equal(1000.0<km/h>, request.AverageSpeed)
+    | Error error -> failwithf "Unexpected error: %A" error
+
 [<Theory>]
 [<InlineData("LineString", "Point", "path.type")>]
 [<InlineData("[[11,47],[12,48]]", "[[11],[12,48]]", "path.coordinates[0]")>]
@@ -36,6 +44,7 @@ let ``valid request preserves coordinates and converts departure to UTC`` () =
 [<InlineData("2026-10-21T08:00:00+02:00", "2026-02-30T08:00:00Z", "departureTime")>]
 [<InlineData("\"averageSpeedKmh\":5", "\"averageSpeedKmh\":0", "averageSpeedKmh")>]
 [<InlineData("\"averageSpeedKmh\":5", "\"averageSpeedKmh\":-5", "averageSpeedKmh")>]
+[<InlineData("\"averageSpeedKmh\":5", "\"averageSpeedKmh\":1000.1", "averageSpeedKmh")>]
 [<InlineData("\"averageSpeedKmh\":5", "\"averageSpeedKmh\":null", "averageSpeedKmh")>]
 let ``invalid request reports the affected field`` (original: string) (replacement: string) (field: string) =
     match parseRequest 10000 (validJson.Replace(original, replacement)) with

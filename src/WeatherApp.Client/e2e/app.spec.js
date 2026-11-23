@@ -426,8 +426,8 @@ test("shows API validation errors accessibly and allows retry", async ({ page })
 
   await page.goto("/");
   await addTwoRoutePoints(page);
-  await page.getByLabel("Average speed").fill("101");
-  await expect(page.locator(".validation-summary")).toContainText("0.1 to 100 km/h");
+  await page.getByLabel("Average speed").fill("1001");
+  await expect(page.locator(".validation-summary")).toContainText("0.1 to 1000 km/h");
   await expect(page.getByRole("button", { name: /Get route forecast/ })).toBeDisabled();
   await page.getByLabel("Average speed").fill("5");
   await page.getByRole("button", { name: /Get route forecast/ }).click();

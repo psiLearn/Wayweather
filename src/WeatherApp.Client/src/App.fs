@@ -528,8 +528,8 @@ let private view (model: Model) dispatch =
                                                 Html.input [
                                                     prop.id "average-speed"
                                                     prop.type' "number"
-                                                    prop.min 0.1
-                                                    prop.max 100.0
+                                                    prop.min Planner.minimumSpeedKmh
+                                                    prop.max Planner.maximumSpeedKmh
                                                     prop.step 0.1
                                                     prop.value model.Speed
                                                     prop.required true

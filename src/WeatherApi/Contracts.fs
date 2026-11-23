@@ -132,9 +132,15 @@ module Contracts =
                 Error ({ Field = "path.type"; Message = "Expected LineString." } :: errors positions)
             else positions
 
+    let private minimumSpeedKmh = 0.1
+    let private maximumSpeedKmh = 1000.0
+
     let private validateSpeed (speed: Nullable<float>) =
-        if not speed.HasValue || not (Double.IsFinite speed.Value) || speed.Value <= 0.0 then
-            invalid "averageSpeedKmh" "A positive finite speed is required."
+        if not speed.HasValue
+           || not (Double.IsFinite speed.Value)
+           || speed.Value < minimumSpeedKmh
+           || speed.Value > maximumSpeedKmh then
+            invalid "averageSpeedKmh" $"A finite speed from {minimumSpeedKmh} to {maximumSpeedKmh} km/h is required."
         else Ok (speed.Value * 1.0<km/h>)
 
     let private validateDeparture value =

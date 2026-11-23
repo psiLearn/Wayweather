@@ -24,7 +24,7 @@ The date is illustrative. The weather adapter validates coverage against the ret
 - `sampleCount` is optional; when supplied it requests that exact number of evenly spaced weather samples, including both route endpoints, and must be between 2 and configured `MaxSamples`. Omitting it retains the normal distance/time-based sampling policy.
 - When `includeVerticalProfile` is true, the API requests pressure-level weather and returns an altitude-resolved profile where available. If this optional provider data is unavailable, the surface forecast is retained, `verticalProfile` is null, and `verticalProfileUnavailable` is included in `qualityFlags`.
 - Coordinates contain exactly two JSON numbers in **longitude, latitude** order. Altitude coordinates are deliberately unsupported in this ground-route contract; elevation will come from the provider.
-- Longitude is within [-180, 180], latitude within [-90, 90]. All coordinates and speeds must be finite; speed must be positive.
+- Longitude is within [-180, 180], latitude within [-90, 90]. Coordinates and speed must be finite. Average speed must be between 0.1 and 1000 km/h, inclusive.
 - At least two geographically distinct positions are required. +180 and -180 on the same latitude denote the same point, as do different longitudes at a pole. Consecutive duplicates elsewhere are accepted for later route normalization.
 - Departure uses `yyyy-MM-ddTHH:mm:ss`, optional 1–7 fractional digits, and either uppercase `Z` or an explicit `+HH:mm`/`-HH:mm` offset. Validation rejects impossible dates and normalizes to UTC.
 - The vertex count is bounded before conversion. The separate [route calculation](routes.md) enforces sampling limits; the [weather adapter](weather.md) checks actual returned arrival coverage.
