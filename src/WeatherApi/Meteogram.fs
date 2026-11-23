@@ -185,8 +185,7 @@ module Meteogram =
     let private seriesValues getter (samples: ForecastSample array) =
         samples |> Array.map (fun sample -> getter sample)
 
-    let private lineSeries samples index title color legendRow (low, high) getter =
-        let values = seriesValues getter samples
+    let private lineSeriesFromValues (samples: ForecastSample array) index title color legendRow (low, high) (values: float option array) =
         let top = panelY index
         let yPosition value = top + (high - value) / (high - low) * panelHeight
         let segments =
@@ -215,6 +214,9 @@ module Meteogram =
             |> Array.toList
         let legend = label (plotRight - 5.0) (top + 18.0 + float legendRow * 16.0) title color 12.0 [attr "text-anchor" "end"]
         [yield! segments; yield! points; legend]
+
+    let private lineSeries samples index title color legendRow range getter =
+        lineSeriesFromValues samples index title color legendRow range (seriesValues getter samples)
 
     let private zeroLine index panelName (low, high) =
         if low <= 0.0 && high >= 0.0 then
@@ -357,12 +359,53 @@ module Meteogram =
             else []
         [yield! frame; yield! precipitationLegend; yield! bars; yield! probabilityNodes; yield! noData]
 
-    let private windPanel (requestedArrowCount: int option) samples =
+    let private routeBearingDegrees (fromPosition: Position) (toPosition: Position) =
+        let radians degrees = degrees * Math.PI / 180.0
+        let latitude1 = radians fromPosition.Latitude
+        let latitude2 = radians toPosition.Latitude
+        let longitudeDifference =
+            ((toPosition.Longitude - fromPosition.Longitude + 540.0) % 360.0 - 180.0)
+            |> radians
+        let eastward = sin longitudeDifference * cos latitude2
+        let northward =
+            cos latitude1 * sin latitude2
+            - sin latitude1 * cos latitude2 * cos longitudeDifference
+        if abs eastward + abs northward < 1e-12 then None
+        else
+            let degrees = atan2 eastward northward * 180.0 / Math.PI
+            Some((degrees + 360.0) % 360.0)
+
+    let private windAlongRouteComponents (samples: ForecastSample array) =
+        let segmentBearings =
+            samples
+            |> Array.pairwise
+            |> Array.map (fun (startSample, endSample) ->
+                routeBearingDegrees startSample.RouteSample.Position endSample.RouteSample.Position)
+        samples
+        |> Array.mapi (fun sampleIndex sample ->
+            let bearing =
+                segmentBearings
+                |> Array.tryItem sampleIndex
+                |> Option.flatten
+                |> Option.orElseWith (fun () -> segmentBearings |> Array.tryItem (sampleIndex - 1) |> Option.flatten)
+            match bearing, sample.Surface.WindSpeed, sample.Surface.WindDirectionDegrees with
+            | Some travelBearing, Some speed, Some windFrom ->
+                let difference = (windFrom - travelBearing) * Math.PI / 180.0
+                Some(-float speed * cos difference)
+            | _ -> None)
+
+    let private windPanel (requestedArrowCount: int option) (includeRouteComponent: bool) samples =
         let speedValues = seriesValues (fun sample -> sample.Surface.WindSpeed |> Option.map float) samples |> Array.choose id |> Array.toList
         let gustValues = seriesValues (fun sample -> sample.Surface.WindGusts |> Option.map float) samples |> Array.choose id |> Array.toList
-        let range = numericRange (speedValues @ gustValues)
+        let routeComponents = if includeRouteComponent then Some(windAlongRouteComponents samples) else None
+        let componentValues = routeComponents |> Option.map (Array.choose id >> Array.toList) |> Option.defaultValue []
+        let range = numericRange (speedValues @ gustValues @ componentValues)
         let speedNodes = lineSeries samples 2 "Wind speed" "#297452" 0 range (fun sample -> sample.Surface.WindSpeed |> Option.map float)
         let gustNodes = lineSeries samples 2 "Gusts" "#7455a1" 1 range (fun sample -> sample.Surface.WindGusts |> Option.map float)
+        let componentNodes =
+            routeComponents
+            |> Option.map (lineSeriesFromValues samples 2 "Wind along route (+tailwind / −headwind)" "#c24132" 2 range)
+            |> Option.defaultValue []
         let top = panelY 2
         let bottom = top + panelHeight
         let directionSamples =
@@ -400,10 +443,10 @@ module Meteogram =
                          attr "data-series" "windDirection"; attr "data-value" (precise degrees)]
                         [element "title" [] [text $"Wind direction from {formatted degrees} degrees"]]))
             |> Array.toList
-        let values = speedValues @ gustValues
+        let values = speedValues @ gustValues @ componentValues
         let hasDirection = samples |> Array.exists (fun sample -> sample.Surface.WindDirectionDegrees.IsSome)
         panel 2 "Wind" "m/s; arrows show direction from" values (not (List.isEmpty values) || hasDirection)
-            (fun _ _ -> zeroLine 2 "wind" range @ speedNodes @ gustNodes @ directions)
+            (fun _ _ -> zeroLine 2 "wind" range @ speedNodes @ gustNodes @ componentNodes @ directions)
 
     let private elevationPanel samples =
         let values = seriesValues (fun sample -> sample.RouteSample.TerrainElevation |> Option.map float) samples |> Array.choose id |> Array.toList
@@ -427,9 +470,9 @@ module Meteogram =
             else
                 let segment = (amount - 0.75) / 0.25
                 int (float middle + (float (high - middle) * segment))
-        let red = interpolate 0 255 64
-        let green = interpolate 160 255 64
-        let blue = interpolate 230 255 64
+        let red = interpolate 0 255 128
+        let green = interpolate 160 255 128
+        let blue = interpolate 230 255 128
         $"#{red:X2}{green:X2}{blue:X2}"
 
     let private minimumPressure = 250.0
@@ -663,7 +706,7 @@ module Meteogram =
 
     let private routeChartOptions (forecast: Forecast) (samples: ForecastSample array) = {
         Title = "Route weather meteogram"
-        Description = "Surface weather and terrain along the route, plotted against elapsed travel time and cumulative distance. Precipitation bars distinguish rain and snow using snowfall data or the WMO weather code; unclassified precipitation is gray. Bar heights show total precipitation. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows relative humidity shaded from sky blue through white at 75 percent to dark gray, humidity contours, temperature isotherms, height contours, and pressure on the vertical axis."
+        Description = "Surface weather and terrain along the route, plotted against elapsed travel time and cumulative distance. The wind panel includes the signed wind component along the route: positive values are with travel and negative values are against travel. Precipitation bars distinguish rain and snow using snowfall data or the WMO weather code; unclassified precipitation is gray. Bar heights show total precipitation. Repeated precipitation accumulation intervals are shown once. An optional atmospheric cross-section shows relative humidity shaded from sky blue through white at 75 percent to medium gray, humidity contours, temperature isotherms, height contours, and pressure on the vertical axis."
         HeaderDetail =
             let departure = samples |> Array.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)) |> Option.defaultValue "unavailable"
             $"Departure: {departure}    Average speed: {averageSpeed forecast} km/h    Time zone: UTC"
@@ -748,7 +791,8 @@ module Meteogram =
         let verticalDataAvailable = samples |> Array.exists (fun sample -> sample.VerticalProfile.IsSome)
         let verticalRequested = options.IncludeAtmosphere || verticalDataAvailable
         let surfacePanels =
-            [temperaturePanel samples; precipitationPanel samples; windPanel options.WindArrowCount samples]
+            [temperaturePanel samples; precipitationPanel samples
+             windPanel options.WindArrowCount (options.HorizontalAxis = RouteTravelTime) samples]
             @ (if options.IncludeTerrain then [elevationPanel samples] else [])
         let panels =
             surfacePanels
@@ -791,7 +835,7 @@ module Meteogram =
                         [attr "id" "humidity-gradient"; attr "x1" "0%"; attr "x2" "100%"; attr "y1" "0%"; attr "y2" "0%"]
                         [element "stop" [attr "offset" "0%"; attr "stop-color" "#00A0E6"] []
                          element "stop" [attr "offset" "75%"; attr "stop-color" "#FFFFFF"] []
-                         element "stop" [attr "offset" "100%"; attr "stop-color" "#404040"] []]
+                         element "stop" [attr "offset" "100%"; attr "stop-color" "#808080"] []]
                      ])
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)

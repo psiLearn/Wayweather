@@ -211,6 +211,39 @@ let ``endpoint charts match route wind arrow count when their series is denser``
     Assert.Equal(46, countWindArrows (Meteogram.renderPoint "Destination" value destinationPoint destinationPoint.ArrivalUtc))
 
 [<Fact>]
+let ``route wind component is positive downwind negative upwind and zero crosswind`` () =
+    let windSample latitude longitude windFrom =
+        let value = sample 0
+        { value with
+            RouteSample = {
+                value.RouteSample with
+                    Position = { Latitude = latitude; Longitude = longitude }
+            }
+            Surface = {
+                value.Surface with
+                    WindSpeed = Some 10.0<m/s>
+                    WindDirectionDegrees = Some windFrom
+            }
+        }
+    let componentValues windFrom =
+        let document = forecast [windSample 0.0 0.0 windFrom; windSample 1.0 0.0 windFrom] |> Meteogram.render |> XDocument.Parse
+        descendants "circle" document
+        |> Array.filter (fun node -> node.Attribute(XName.Get "data-series").Value = "Wind along route (+tailwind / −headwind)")
+        |> Array.map (fun node -> Double.Parse(node.Attribute(XName.Get "data-value").Value, Globalization.CultureInfo.InvariantCulture))
+    let tailwind = componentValues 180.0
+    let headwind = componentValues 0.0
+    let crosswind = componentValues 90.0
+
+    Assert.Equal(2, tailwind.Length)
+    Assert.All(tailwind, fun value -> Assert.InRange(value, 9.999, 10.001))
+    Assert.All(headwind, fun value -> Assert.InRange(value, -10.001, -9.999))
+    Assert.All(crosswind, fun value -> Assert.InRange(value, -1e-9, 1e-9))
+
+    let endpoint = forecast [windSample 0.0 0.0 180.0; windSample 1.0 0.0 180.0]
+    let endpointChart = Meteogram.renderPoint "Start" endpoint endpoint.StartPointForecast None |> XDocument.Parse
+    Assert.DoesNotContain(descendants "circle" endpointChart, fun node -> node.Attribute(XName.Get "data-series").Value = "Wind along route (+tailwind / −headwind)")
+
+[<Fact>]
 let ``renderer limits travel time and distance labels on dense routes`` () =
     let samples = [0 .. 20] |> List.map sample
     let document = Meteogram.render (forecast samples) |> XDocument.Parse
@@ -414,6 +447,8 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
           WindDirectionDegrees = None; CloudCoverPercent = None }
         { Altitude = 1000.0<m>; PressureHpa = Some 900.0; TemperatureC = Some -5.0; RelativeHumidityPercent = Some 10.0; WindSpeed = None
           WindDirectionDegrees = None; CloudCoverPercent = None }
+        { Altitude = 1125.0<m>; PressureHpa = Some 887.0; TemperatureC = Some -10.0; RelativeHumidityPercent = Some 100.0; WindSpeed = None
+          WindDirectionDegrees = None; CloudCoverPercent = None }
     ]
     let svg = Meteogram.render (forecast [
         { sample 0 with VerticalProfile = Some profile }
@@ -439,7 +474,8 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
             node.Attribute(XName.Get "data-series")
             |> Option.ofObj
             |> Option.exists (fun value -> value.Value = "verticalHumidity"))
-    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "90" && node.Attribute(XName.Get "fill").Value = "#8C8C8C")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "90" && node.Attribute(XName.Get "fill").Value = "#B2B2B2")
+    Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "100" && node.Attribute(XName.Get "fill").Value = "#808080")
     Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "75" && node.Attribute(XName.Get "fill").Value = "#FFFFFF")
     Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "50" && node.Attribute(XName.Get "fill").Value <> "#FFFFFF")
     Assert.Contains(humidityCells, fun node -> node.Attribute(XName.Get "data-humidity-percent").Value = "10" && node.Attribute(XName.Get "fill").Value = "#22ACE9")
@@ -449,6 +485,9 @@ let ``renderer draws humidity, temperature and height against pressure`` () =
     Assert.Contains(humidityGradient.Elements(XName.Get("stop", "http://www.w3.org/2000/svg")), fun stop ->
         stop.Attribute(XName.Get "offset").Value = "75%"
         && stop.Attribute(XName.Get "stop-color").Value = "#FFFFFF")
+    Assert.Contains(humidityGradient.Elements(XName.Get("stop", "http://www.w3.org/2000/svg")), fun stop ->
+        stop.Attribute(XName.Get "offset").Value = "100%"
+        && stop.Attribute(XName.Get "stop-color").Value = "#808080")
     Assert.Contains(descendants "rect" document, fun node -> node.Attribute(XName.Get "data-legend") |> Option.ofObj |> Option.exists (fun value -> value.Value = "humidity"))
     Assert.Contains(descendants "line" document, fun node -> node.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "temperatureContour"))
     let temperatureLabels =
