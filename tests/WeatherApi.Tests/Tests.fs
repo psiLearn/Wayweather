@@ -23,8 +23,11 @@ type private MutableClock(initial: DateTimeOffset) =
     interface IClock with member _.UtcNow = now
 
 type private TestElevationProvider(failure: AppError option) =
+    let mutable lastSamples = []
+    member _.LastSamples = lastSamples
     interface Elevation.IElevationProvider with
         member _.Enrich(samples, _) = task {
+            lastSamples <- samples
             match failure with
             | Some error -> return Error error
             | None ->
@@ -65,6 +68,8 @@ type private FixtureHandler(surfaceBody: string, verticalBody: string) =
                             times.Add(JsonValue.Create(time.ToString("yyyy-MM-ddTHH:mm", Globalization.CultureInfo.InvariantCulture)))
                             time <- time.AddHours 1.0
                         let locations = JsonNode.Parse(surfaceBody).AsArray()
+                        let requestedCount = parameter "latitude" |> Option.map (fun value -> value.Split(',').Length) |> Option.defaultValue locations.Count
+                        while locations.Count > requestedCount do locations.RemoveAt(locations.Count - 1)
                         for location in locations do
                             let hourly = location["hourly"].AsObject()
                             let entries = hourly |> Seq.map (fun entry -> entry.Key, entry.Value.DeepClone()) |> Seq.toArray
@@ -238,6 +243,18 @@ let ``OpenAPI examples and response schemas match the Giraffe endpoints`` () = t
     Assert.Equal("3.1.0", contract.RootElement.GetProperty("openapi").GetString())
 
     let routes = contract.RootElement.GetProperty("paths")
+    let locationMeteogram = routes.GetProperty("/api/v1/meteogram.svg").GetProperty("get")
+    let startTimeParameter =
+        locationMeteogram.GetProperty("parameters").EnumerateArray()
+        |> Seq.tryFind (fun parameter -> parameter.GetProperty("name").GetString() = "startTime")
+    let startTimeSchema =
+        match startTimeParameter with
+        | Some parameter -> parameter.GetProperty("schema")
+        | None ->
+            Assert.Fail("The location meteogram contract must document startTime.")
+            Unchecked.defaultof<JsonElement>
+    let mutable timestampPattern = Unchecked.defaultof<JsonElement>
+    Assert.True(startTimeSchema.TryGetProperty("pattern", &timestampPattern))
     let postRoute = routes.GetProperty("/api/v1/route-forecasts").GetProperty("post")
     let requestContent = postRoute.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
     let example = requestContent.GetProperty("examples").GetProperty("withVerticalProfile").GetProperty("value")
@@ -250,6 +267,10 @@ let ``OpenAPI examples and response schemas match the Giraffe endpoints`` () = t
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}" "get" "404" "application/problem+json"
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "200" "image/svg+xml"
     assertResponseDocumented contract "/api/v1/route-forecasts/{id}/meteogram.svg" "get" "404" "application/problem+json"
+    let locationMeteogramPath = "/api/v1/meteogram.svg"
+    assertResponseDocumented contract locationMeteogramPath "get" "200" "image/svg+xml"
+    assertResponseDocumented contract locationMeteogramPath "get" "422" "application/problem+json"
+    assertResponseDocumented contract locationMeteogramPath "get" "429" "application/problem+json"
     for endpoint in ["start"; "destination"] do
         let path = $"/api/v1/route-forecasts/{{id}}/{endpoint}-meteogram.svg"
         assertResponseDocumented contract path "get" "200" "image/svg+xml"
@@ -330,6 +351,73 @@ let ``POST creates a forecast that GET retrieves`` () = task {
         if endpoint = "destination" then
             Assert.Contains(pointDocument.Descendants(XName.Get("line", "http://www.w3.org/2000/svg")), fun line ->
                 line.Attribute(XName.Get "data-series") |> Option.ofObj |> Option.exists (fun value -> value.Value = "destination-arrival"))
+}
+
+[<Fact>]
+let ``GET meteogram uses documented defaults and returns requested dimensions`` () = task {
+    let now = DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero)
+    let clock = MutableClock now
+    let elevation = TestElevationProvider(None)
+    let! app, client = startForecastHost clock (elevation :> Elevation.IElevationProvider)
+    use lifetime = app :> System.IAsyncDisposable
+    use client = client
+    use! response = client.GetAsync("/api/v1/meteogram.svg")
+    let! svg = response.Content.ReadAsStringAsync()
+    Assert.True(response.StatusCode = HttpStatusCode.OK, svg)
+    Assert.Equal("image/svg+xml", response.Content.Headers.ContentType.MediaType)
+    let document = XDocument.Parse svg
+    let root = document.Root
+    Assert.Equal("900", root.Attribute(XName.Get "width").Value)
+    Assert.Equal("300", root.Attribute(XName.Get "height").Value)
+    Assert.Equal("xMidYMid meet", root.Attribute(XName.Get "preserveAspectRatio").Value)
+    Assert.Contains("Forecast window: 2026-10-20 21:00", root.Value)
+    let sample = Assert.Single elevation.LastSamples
+    Assert.Equal(59.566, sample.Position.Latitude)
+    Assert.Equal(10.876, sample.Position.Longitude)
+    Assert.Equal(now, sample.ArrivalUtc)
+}
+
+[<Fact>]
+let ``GET meteogram reports malformed and out-of-range parameters together`` () = task {
+    let clock = MutableClock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero))
+    let! app, client = startForecastHost clock (TestElevationProvider(None) :> Elevation.IElevationProvider)
+    use lifetime = app :> System.IAsyncDisposable
+    use client = client
+    use! response = client.GetAsync("/api/v1/meteogram.svg?latitude=bad&longitude=200&width=nope&height=20&startTime=not-a-date")
+    Assert.Equal(enum<HttpStatusCode> 422, response.StatusCode)
+    let! body = response.Content.ReadAsStringAsync()
+    use document = JsonDocument.Parse body
+    let errors = document.RootElement.GetProperty("errors")
+    for field in ["latitude"; "longitude"; "width"; "height"; "startTime"] do
+        let mutable fieldError = Unchecked.defaultof<JsonElement>
+        Assert.True(errors.TryGetProperty(field, &fieldError), $"Expected a validation error for {field}.")
+}
+
+[<Fact>]
+let ``GET meteogram accepts explicit parameters and ISO timestamps with offsets`` () = task {
+    let clock = MutableClock(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero))
+    let elevation = TestElevationProvider(None)
+    let! app, client = startForecastHost clock (elevation :> Elevation.IElevationProvider)
+    use lifetime = app :> System.IAsyncDisposable
+    use client = client
+    use! accepted = client.GetAsync("/api/v1/meteogram.svg?latitude=47.421&longitude=10.985&width=720&height=480&startTime=2026-10-20T23%3A45%3A00%2B02%3A00")
+    let! body = accepted.Content.ReadAsStringAsync()
+    Assert.True(accepted.StatusCode = HttpStatusCode.OK, body)
+    let sample = Assert.Single elevation.LastSamples
+    let document = XDocument.Parse body
+    Assert.Equal("720", document.Root.Attribute(XName.Get "width").Value)
+    Assert.Equal("480", document.Root.Attribute(XName.Get "height").Value)
+    Assert.Equal(47.421, sample.Position.Latitude)
+    Assert.Equal(10.985, sample.Position.Longitude)
+    Assert.Equal(DateTimeOffset(2026, 10, 20, 21, 45, 0, TimeSpan.Zero), sample.ArrivalUtc)
+    use! noOffset = client.GetAsync("/api/v1/meteogram.svg?startTime=2026-10-20T21%3A00")
+    Assert.Equal(HttpStatusCode.OK, noOffset.StatusCode)
+    let noOffsetSample = Assert.Single elevation.LastSamples
+    Assert.Equal(DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.Zero), noOffsetSample.ArrivalUtc)
+    use! rejected = client.GetAsync("/api/v1/meteogram.svg?startTime=October%2022%2C%202026")
+    Assert.Equal(enum<HttpStatusCode> 422, rejected.StatusCode)
+    use! outsideHorizon = client.GetAsync("/api/v1/meteogram.svg?startTime=2026-10-22T21%3A00%3A00Z")
+    Assert.Equal(enum<HttpStatusCode> 422, outsideHorizon.StatusCode)
 }
 
 [<Fact>]

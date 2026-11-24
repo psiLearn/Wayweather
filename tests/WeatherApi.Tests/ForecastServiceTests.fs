@@ -43,7 +43,7 @@ type private WeatherProvider(
             onSurfaceWindow |> Option.iter (fun callback -> callback start finish)
             match! run samples token with
             | Error error -> return Error error
-            | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)))
+            | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours; Metadata = item.Metadata }: Weather.LocationForecast)))
         }
         member _.GetVertical(_, _) = Task.FromResult(Error(ProviderUnavailable "vertical data unavailable"))
     interface Weather.IWeatherFastVerticalWindowProvider with
@@ -233,7 +233,7 @@ let ``surface-only forecast does not request pressure-level data`` () = task {
             member _.GetSurfaceWindow(samples, _, _, token) = task {
                 match! fixtureWeather samples token with
                 | Error error -> return Error error
-                | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)))
+                | Ok series -> return Ok(series |> List.map (fun item -> ({ Position = item.Sample.Position; Hours = item.Hours; Metadata = item.Metadata }: Weather.LocationForecast)))
             }
             member _.GetVertical(_, _) =
                 verticalRequested <- true

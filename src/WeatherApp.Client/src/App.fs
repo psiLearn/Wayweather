@@ -89,6 +89,21 @@ module BrowserInterop =
     [<Import("apiBaseUrl", "./browser.js")>]
     let apiBaseUrl () : string = jsNative
 
+    [<Import("currentPage", "./browser.js")>]
+    let currentPage () : string = jsNative
+
+    [<Import("locationMeteogramValue", "./browser.js")>]
+    let locationMeteogramValue (name: string) : string = jsNative
+
+    [<Import("hasLocationMeteogramRequest", "./browser.js")>]
+    let hasLocationMeteogramRequest () : bool = jsNative
+
+    [<Import("locationMeteogramUrl", "./browser.js")>]
+    let locationMeteogramUrl (baseUrl: string) : string = jsNative
+
+    [<Import("showLocationMeteogramError", "./browser.js")>]
+    let showLocationMeteogramError () : unit = jsNative
+
     [<Import("toggleFullscreen", "./browser.js")>]
     let toggleFullscreen (elementId: string) : JS.Promise<unit> = jsNative
 
@@ -239,6 +254,57 @@ let private validationErrors (model: Model) =
     let departureErrors = match Planner.toUtcIso model.DepartureLocal model.LocalOffsetMinutes with Error error -> [error] | Ok _ -> []
     Planner.validateRoute model.Positions @ speedErrors @ departureErrors
 
+let private pageNavigation activePage =
+    let navigationLink (page: string) (href: string) (label: string) =
+        Html.a [
+            prop.href href
+            prop.className (if activePage = page then "page-navigation-link is-active" else "page-navigation-link")
+            if activePage = page then prop.custom("aria-current", "page")
+            prop.text label
+        ]
+    Html.nav [
+        prop.className "page-navigation"
+        prop.ariaLabel "Main navigation"
+        prop.children [
+            navigationLink "route" "/" "Route planner"
+            navigationLink "meteogram" "/meteogram" "Location meteogram"
+        ]
+    ]
+
+let private appHeader activePage (model: Model) dispatch =
+    let themeToggleLabel, themeToggleText =
+        match model.Theme with
+        | "dark" -> "Switch to light theme", "☀ Light"
+        | _ -> "Switch to dark theme", "☾ Dark"
+    Html.header [
+        prop.className "topbar"
+        prop.children [
+            Html.a [
+                prop.className "brand"
+                prop.href "/"
+                prop.children [ span "brand-mark" "↗"; Html.span [ prop.text "Wayweather" ] ]
+            ]
+            div "topbar-right" [
+                pageNavigation activePage
+                Html.button [
+                    prop.type' "button"
+                    prop.className "theme-toggle"
+                    prop.ariaLabel themeToggleLabel
+                    prop.onClick (fun _ -> dispatch ThemeToggled)
+                    prop.text themeToggleText
+                ]
+            ]
+        ]
+    ]
+
+let private appFooter =
+    Html.footer [
+        prop.children [
+            span "" "WAYWEATHER"
+            span "" "Weather providers are credited with each forecast · Map © OpenStreetMap contributors"
+        ]
+    ]
+
 [<ReactComponent>]
 let private RouteMap (positions: Position list) (isSubmitting: bool) (fitRouteVersion: int) (dispatch: Msg -> unit) =
     React.useEffectOnce(fun () ->
@@ -342,13 +408,9 @@ let private forecastPanel state dispatch =
             ]
         ]
 
-let private view (model: Model) dispatch =
+let private routePlannerView (model: Model) dispatch =
     let isSubmitting = model.State = Submitting
     let errors = validationErrors model
-    let themeToggleLabel, themeToggleText =
-        match model.Theme with
-        | "dark" -> "Switch to light theme", "☀ Light"
-        | _ -> "Switch to dark theme", "☾ Dark"
     let timeModeValue =
         match model.TimeMode with
         | BrowserLocal -> "local"
@@ -361,26 +423,7 @@ let private view (model: Model) dispatch =
     Html.div [
         prop.className "app-shell"
         prop.children [
-            Html.header [
-                prop.className "topbar"
-                prop.children [
-                    Html.a [
-                        prop.className "brand"
-                        prop.href "/"
-                        prop.children [ span "brand-mark" "↗"; Html.span [ prop.text "Wayweather" ] ]
-                    ]
-                    div "topbar-right" [
-                        span "topbar-caption" "PLAN YOUR JOURNEY"
-                        Html.button [
-                            prop.type' "button"
-                            prop.className "theme-toggle"
-                            prop.ariaLabel themeToggleLabel
-                            prop.onClick (fun _ -> dispatch ThemeToggled)
-                            prop.text themeToggleText
-                        ]
-                    ]
-                ]
-            ]
+            appHeader "route" model dispatch
             Html.main [
                 prop.className "main-layout"
                 prop.children [
@@ -592,14 +635,140 @@ let private view (model: Model) dispatch =
                     ]
                 ]
             ]
-            Html.footer [
-                prop.children [
-                    span "" "WAYWEATHER"
-                    span "" "Weather providers are credited with each forecast · Map © OpenStreetMap contributors"
-                ]
-            ]
+            appFooter
         ]
     ]
+
+let private locationMeteogramView (model: Model) dispatch =
+    let submitted = BrowserInterop.hasLocationMeteogramRequest ()
+    let input name fallback = BrowserInterop.locationMeteogramValue name |> fun value -> if String.IsNullOrWhiteSpace value then fallback else value
+    Html.div [
+        prop.className "app-shell"
+        prop.children [
+            appHeader "meteogram" model dispatch
+            Html.main [
+                prop.className "main-layout location-page-layout"
+                prop.children [
+                    Html.section [
+                        prop.className "planner-column"
+                        prop.children [
+                            div "intro" [
+                                text "eyebrow" "LOCATION FORECAST"
+                                Html.h1 [
+                                    prop.children [
+                                        Html.text "Weather at a place."
+                                        Html.br []
+                                        Html.span [ prop.className "heading-accent"; prop.text "A clear view ahead." ]
+                                    ]
+                                ]
+                                text "intro-copy" "Choose a location and forecast window to create a weather meteogram."
+                            ]
+                            Html.form [
+                                prop.className "settings-card location-form"
+                                prop.custom("method", "get")
+                                prop.custom("action", "/meteogram")
+                                prop.children [
+                                    Html.div [
+                                        prop.className "field-grid"
+                                        prop.children [
+                                            Html.label [
+                                                prop.className "field"
+                                                prop.htmlFor "location-latitude"
+                                                prop.children [
+                                                    span "" "Latitude"
+                                                    Html.input [ prop.id "location-latitude"; prop.custom("name", "latitude"); prop.type' "number"; prop.custom("step", "any"); prop.min -90; prop.max 90; prop.required true; prop.custom("defaultValue", input "latitude" "59.566") ]
+                                                ]
+                                            ]
+                                            Html.label [
+                                                prop.className "field"
+                                                prop.htmlFor "location-longitude"
+                                                prop.children [
+                                                    span "" "Longitude"
+                                                    Html.input [ prop.id "location-longitude"; prop.custom("name", "longitude"); prop.type' "number"; prop.custom("step", "any"); prop.min -180; prop.max 180; prop.required true; prop.custom("defaultValue", input "longitude" "10.876") ]
+                                                ]
+                                            ]
+                                            Html.label [
+                                                prop.className "field"
+                                                prop.htmlFor "location-width"
+                                                prop.children [
+                                                    span "" "Chart width"
+                                                    Html.input [ prop.id "location-width"; prop.custom("name", "width"); prop.type' "number"; prop.min 200; prop.max 4000; prop.required true; prop.custom("defaultValue", input "width" "900") ]
+                                                ]
+                                            ]
+                                            Html.label [
+                                                prop.className "field"
+                                                prop.htmlFor "location-height"
+                                                prop.children [
+                                                    span "" "Chart height"
+                                                    Html.input [ prop.id "location-height"; prop.custom("name", "height"); prop.type' "number"; prop.min 160; prop.max 2000; prop.required true; prop.custom("defaultValue", input "height" "300") ]
+                                                ]
+                                            ]
+                                            Html.label [
+                                                prop.className "field location-time-field"
+                                                prop.htmlFor "location-start-time"
+                                                prop.children [
+                                                    span "" "Start time (UTC)"
+                                                    Html.input [ prop.id "location-start-time"; prop.custom("name", "startTime"); prop.type' "datetime-local"; prop.required true; prop.custom("defaultValue", input "startTime" (BrowserInterop.locationMeteogramValue "startTime")) ]
+                                                ]
+                                            ]
+                                        ]
+                                    ]
+                                    Html.div [
+                                        prop.className "submit-row location-submit-row"
+                                        prop.children [
+                                            text "speed-note" "The chart covers the configured forecast horizon."
+                                            Html.button [
+                                                prop.type' "submit"
+                                                prop.className "submit-button"
+                                                prop.children [ Html.span [ prop.text "Get meteogram" ]; span "button-arrow" "→" ]
+                                            ]
+                                        ]
+                                    ]
+                                    Html.input [ prop.type' "hidden"; prop.custom("name", "requested"); prop.value "1" ]
+                                ]
+                            ]
+                            if submitted then
+                                identifiedDiv "location-meteogram-viewer" "forecast-card meteogram-viewer" [
+                                    Html.div [
+                                        prop.className "forecast-heading"
+                                        prop.children [ Html.h2 [ prop.text "Location meteogram" ] ]
+                                    ]
+                                    Html.button [
+                                        prop.type' "button"
+                                        prop.className "text-button fullscreen-button chart-fullscreen-button"
+                                        prop.ariaLabel "Toggle location meteogram fullscreen"
+                                        prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "location-meteogram-viewer" |> ignore)
+                                        prop.text "⛶ Meteogram"
+                                    ]
+                                    Html.img [
+                                        prop.src (BrowserInterop.locationMeteogramUrl (BrowserInterop.apiBaseUrl ()))
+                                        prop.alt "Weather meteogram for the selected location"
+                                        prop.className "meteogram location-meteogram"
+                                        prop.custom("onError", (fun _ -> BrowserInterop.showLocationMeteogramError ()))
+                                    ]
+                                    Html.p [ prop.id "location-meteogram-error"; prop.className "error-message"; prop.role "alert" ]
+                                ]
+                        ]
+                    ]
+                    Html.aside [
+                        prop.className "side-note"
+                        prop.children [
+                            div "side-icon" [ Html.text "⌖" ]
+                            text "eyebrow" "WEATHER, WHERE YOU NEED IT"
+                            Html.h2 [ prop.text "A forecast for one place." ]
+                            text "" "Set coordinates, chart size, and a UTC start time. The provider and elevation sources are credited with the chart."
+                        ]
+                    ]
+                ]
+            ]
+            appFooter
+        ]
+    ]
+
+let private view model dispatch =
+    match BrowserInterop.currentPage () with
+    | "/meteogram" -> locationMeteogramView model dispatch
+    | _ -> routePlannerView model dispatch
 
 Program.mkProgram initialModel update view
 |> Program.withReactSynchronous "root"

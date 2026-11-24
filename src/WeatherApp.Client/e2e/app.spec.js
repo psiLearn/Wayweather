@@ -129,6 +129,43 @@ test("draws a route, submits it and displays its meteogram in both themes", asyn
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
+test("location meteogram page submits its controls and displays the SVG", async ({ page }) => {
+  let imageRequest;
+  await page.route("**/api/v1/meteogram.svg**", async (route) => {
+    imageRequest = route.request().url();
+    await route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart });
+  });
+
+  await page.goto("/meteogram");
+  await expect(page.getByRole("heading", { name: "Weather at a place." })).toBeVisible();
+  await expect(page.getByLabel("Latitude")).toHaveValue("59.566");
+  await expect(page.getByLabel("Longitude")).toHaveValue("10.876");
+  await expect(page.getByLabel("Chart width")).toHaveValue("900");
+  await expect(page.getByLabel("Chart height")).toHaveValue("300");
+
+  await page.getByLabel("Latitude").fill("47.421");
+  await page.getByLabel("Longitude").fill("10.985");
+  await page.getByLabel("Chart width").fill("720");
+  await page.getByLabel("Chart height").fill("480");
+  await page.getByLabel("Start time (UTC)").fill("2026-10-20T21:30");
+  await page.getByRole("button", { name: "Get meteogram" }).click();
+
+  await expect(page.getByRole("heading", { name: "Location meteogram" })).toBeVisible();
+  const image = page.getByRole("img", { name: "Weather meteogram for the selected location" });
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
+  const requestUrl = new URL(imageRequest);
+  expect(requestUrl.pathname).toBe("/api/v1/meteogram.svg");
+  expect(requestUrl.searchParams.get("latitude")).toBe("47.421");
+  expect(requestUrl.searchParams.get("longitude")).toBe("10.985");
+  expect(requestUrl.searchParams.get("width")).toBe("720");
+  expect(requestUrl.searchParams.get("height")).toBe("480");
+  expect(requestUrl.searchParams.get("startTime")).toBe("2026-10-20T21:30");
+
+  await page.getByRole("link", { name: "Route planner" }).click();
+  await expect(page.getByRole("heading", { name: /See the weather/ })).toBeVisible();
+});
+
 test("imports GPX routes, reports their length, and saves and reloads GeoJSON", async ({ page }, testInfo) => {
   await mockTiles(page);
   await page.goto("/");

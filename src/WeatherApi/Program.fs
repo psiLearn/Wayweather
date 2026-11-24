@@ -142,6 +142,12 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     })) |> ignore
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}
+        GET >=> route "/api/v1/meteogram.svg" >=> (fun next context -> task {
+            let remoteAddress = context.Connection.RemoteIpAddress |> Option.ofObj |> Option.map string |> Option.defaultValue "unknown"
+            let limiter = context.RequestServices.GetRequiredService<ForecastRateLimiter>()
+            if limiter.TryAcquire remoteAddress then return! HttpHandlers.getLocationMeteogram next context
+            else return! HttpHandlers.rateLimitExceeded next context
+        })
         POST >=> route "/api/v1/route-forecasts" >=> (fun next context -> task {
             let remoteAddress = context.Connection.RemoteIpAddress |> Option.ofObj |> Option.map string |> Option.defaultValue "unknown"
             let limiter = context.RequestServices.GetRequiredService<ForecastRateLimiter>()

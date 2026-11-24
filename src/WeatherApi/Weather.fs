@@ -32,7 +32,7 @@ module Weather =
         ForecastElevation: float<m> option
         Attribution: string list
     }
-    type LocationForecast = { Position: Position; Hours: HourlyWeather list }
+    type LocationForecast = { Position: Position; Hours: HourlyWeather list; Metadata: Metadata }
     /// Only the provider parser can construct a series with verified arrival coverage.
     type SurfaceSeries = private {
         RouteSample: TimedSample
@@ -718,7 +718,7 @@ module Weather =
                             if series |> List.exists (fun item -> not (coversWindow startUtc endUtc item.Hours)) then
                                 return Error(MissingCoverage "Weather provider did not cover the complete requested point forecast window.")
                             else
-                                return Ok(series |> List.map (fun item -> { Position = item.Sample.Position; Hours = item.Hours }))
+                                return Ok(series |> List.map (fun item -> { Position = item.Sample.Position; Hours = item.Hours; Metadata = item.Metadata }))
             }
             member _.GetVertical(samples, ct) = task {
                 ct.ThrowIfCancellationRequested()

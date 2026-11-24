@@ -719,27 +719,30 @@ module Meteogram =
         ArrivalWindow = None
     }
 
-    let private pointChartOptions (name: string) (forecast: Forecast) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) = {
+    let private pointChartOptions (name: string) (metadata: ProviderMetadata) (routeSamples: ForecastSample list) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) = {
         Title =
             if pointForecast.EndUtc - pointForecast.StartUtc = TimeSpan.FromDays 9.0 then
                 $"{name} location · nine-day weather forecast"
-            else $"{name} location · route endpoint forecast"
-        Description = $"Surface weather forecast for the {name.ToLowerInvariant()} route endpoint, limited to the configured provider horizon. Departure and estimated arrival times are marked when they are inside the plotted window. Rain and snow use separate colors when the provider supplies phase data; unclassified precipitation is gray. An atmospheric profile is included when available. Times are UTC."
+            else $"{name} location · weather forecast"
+        Description = $"Surface weather forecast for the {name.ToLowerInvariant()} location, limited to the configured provider horizon. Departure and estimated arrival times are marked when they are inside the plotted window. Rain and snow use separate colors when the provider supplies phase data; unclassified precipitation is gray. An atmospheric profile is included when available. Times are UTC."
         HeaderDetail =
             let formatTime (time: DateTimeOffset) = time.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
-            let departure = forecast.Samples |> List.tryHead |> Option.map (fun sample -> formatTime sample.RouteSample.ArrivalUtc) |> Option.defaultValue "unavailable"
-            let arrival = arrivalUtc |> Option.map formatTime |> Option.defaultValue "unavailable"
             let start = pointForecast.StartUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             let finish = pointForecast.EndUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
-            $"Departure: {departure}    Arrival: {arrival}    Window: {start}–{finish} UTC"
+            match routeSamples |> List.tryHead, arrivalUtc with
+            | None, None -> $"Forecast window: {start}–{finish} UTC"
+            | departureSample, arrival ->
+                let departure = departureSample |> Option.map (fun sample -> formatTime sample.RouteSample.ArrivalUtc) |> Option.defaultValue "unavailable"
+                let arrival = arrival |> Option.map formatTime |> Option.defaultValue "unavailable"
+                $"Departure: {departure}    Arrival: {arrival}    Window: {start}–{finish} UTC"
         HorizontalAxis = ForecastDate
         IncludeTerrain = false
-        IncludeAtmosphere = forecast.Metadata.VerticalProfileHeightReference.IsSome
+        IncludeAtmosphere = metadata.VerticalProfileHeightReference.IsSome
         WindArrowCount =
-            forecast.Samples
+            (if routeSamples.IsEmpty then pointForecast.Samples else routeSamples)
             |> List.sumBy (fun sample -> if sample.Surface.WindDirectionDegrees.IsSome then 1 else 0)
             |> fun count -> Some((count + 1) / 2)
-        DepartureUtc = forecast.Samples |> List.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc)
+        DepartureUtc = routeSamples |> List.tryHead |> Option.map (fun sample -> sample.RouteSample.ArrivalUtc)
         ArrivalUtc = arrivalUtc
         ArrivalWindow = Some { StartUtc = pointForecast.StartUtc; EndUtc = pointForecast.EndUtc }
     }
@@ -786,7 +789,7 @@ module Meteogram =
         timeMarker DepartureMarker options.DepartureUtc window finalPanelBottom
         @ timeMarker ArrivalMarker options.ArrivalUtc window finalPanelBottom
 
-    let private svgRoot (forecast: Forecast) (samples: ForecastSample array) (options: ChartOptions) =
+    let private svgRoot (requestedWidth: int option) (requestedHeight: int option) (metadata: ProviderMetadata) (samples: ForecastSample array) (options: ChartOptions) =
         let ticks = axisTicks samples options.HorizontalAxis
         let verticalDataAvailable = samples |> Array.exists (fun sample -> sample.VerticalProfile.IsSome)
         let verticalRequested = options.IncludeAtmosphere || verticalDataAvailable
@@ -814,18 +817,20 @@ module Meteogram =
                     [attr "text-anchor" anchor
                      attr "data-axis-label" (axisLabelKind options.HorizontalAxis)]])
         let attribution =
-            forecast.Metadata.Attribution
+            metadata.Attribution
             |> List.distinct
             |> String.concat "; "
         let footerY = finalPanelBottom + 58.0
         let footerSpacing = if verticalRequested then 18.0 else 0.0
-        let height = footerY + 72.0 + footerSpacing
+        let naturalHeight = footerY + 72.0 + footerSpacing
+        let width = requestedWidth |> Option.map float |> Option.defaultValue 1100.0
+        let height = requestedHeight |> Option.map float |> Option.defaultValue naturalHeight
         let content =
             [ box (element "title" [attr "id" "meteogram-title"] [text options.Title])
               box (element "desc" [] [text options.Description])
-              box (element "rect" [attr "width" (formatted 1100.0); attr "height" (formatted height); attr "fill" "#f7f9fc"] [])
+              box (element "rect" [attr "width" "1100"; attr "height" (formatted naturalHeight); attr "fill" "#f7f9fc"] [])
               box (label plotLeft 36.0 options.Title "#17283c" 24.0 [attr "font-weight" "bold"])
-              box (label plotLeft 62.0 $"{forecast.Metadata.Provider} / {forecast.Metadata.Model}" "#42536a" 14.0 [])
+              box (label plotLeft 62.0 $"{metadata.Provider} / {metadata.Model}" "#42536a" 14.0 [])
               box (label plotLeft 84.0 options.HeaderDetail "#42536a" 13.0 [])
               box (element "defs" []
                     [element "marker"
@@ -840,15 +845,16 @@ module Meteogram =
               yield! (panels |> List.concat |> List.map box)
               yield! (tickLabels |> List.map box)
               yield! (routeTimeMarkers options finalPanelBottom |> List.map box)
-              box (label plotLeft footerY $"Elevation: {forecast.Metadata.ElevationSource} ({forecast.Metadata.HeightReference})" "#39495c" 12.0 [])
+              box (label plotLeft footerY $"Elevation: {metadata.ElevationSource} ({metadata.HeightReference})" "#39495c" 12.0 [])
               if verticalRequested then
-                  box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {forecast.Metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
+                  box (label plotLeft (footerY + 18.0) $"Atmospheric height reference: {metadata.VerticalProfileHeightReference |> Option.defaultValue Vertical.heightReference}" "#39495c" 12.0 [])
               box (label plotLeft (footerY + 18.0 + footerSpacing) $"Attribution: {attribution}" "#39495c" 12.0 [])
-              box (label plotLeft (footerY + 38.0 + footerSpacing) "Each point represents weather at the estimated arrival time for that route position." "#526174" 11.0 []) ]
+              box (label plotLeft (footerY + 38.0 + footerSpacing) "Weather values are shown in UTC." "#526174" 11.0 []) ]
         let attributes =
             [ attribute "xmlns" "http://www.w3.org/2000/svg"
-              attr "viewBox" $"0 0 1100 {formatted height}"
-              attr "width" "1100"; attr "height" (formatted height)
+              attr "viewBox" $"0 0 1100 {formatted naturalHeight}"
+              attr "width" (formatted width); attr "height" (formatted height)
+              attr "preserveAspectRatio" "xMidYMid meet"
               attr "font-family" "Arial, Helvetica, sans-serif"
               attr "role" "img"; attr "aria-labelledby" "meteogram-title" ]
             |> List.map box
@@ -858,11 +864,17 @@ module Meteogram =
     /// Renders the stored forecast into an SVG document; values are supplied as XML nodes so text is escaped.
     let render (forecast: Forecast) =
         let samples = forecast.Samples |> List.toArray
-        let document = XDocument(svgRoot forecast samples (routeChartOptions forecast samples))
+        let document = XDocument(svgRoot None None forecast.Metadata samples (routeChartOptions forecast samples))
         document.ToString(SaveOptions.DisableFormatting)
 
     /// Renders the provider-horizon forecast and optional atmospheric profile for one route endpoint.
     let renderPoint (name: string) (forecast: Forecast) (pointForecast: PointForecast) (arrivalUtc: DateTimeOffset option) =
         let samples = pointForecast.Samples |> List.toArray
-        let options = pointChartOptions name forecast pointForecast arrivalUtc
-        XDocument(svgRoot forecast samples options).ToString(SaveOptions.DisableFormatting)
+        let options = pointChartOptions name forecast.Metadata forecast.Samples pointForecast arrivalUtc
+        XDocument(svgRoot None None forecast.Metadata samples options).ToString(SaveOptions.DisableFormatting)
+
+    /// Renders an individual location chart at the requested dimensions.
+    let renderLocation (width: int) (height: int) (metadata: ProviderMetadata) (pointForecast: PointForecast) =
+        let samples = pointForecast.Samples |> List.toArray
+        let options = pointChartOptions "Selected" metadata [] pointForecast None
+        XDocument(svgRoot (Some width) (Some height) metadata samples options).ToString(SaveOptions.DisableFormatting)

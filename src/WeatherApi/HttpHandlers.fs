@@ -132,3 +132,68 @@ module HttpHandlers =
     let getMeteogram (id: string) : HttpHandler = getSvg Meteogram.render id
     let getStartMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Start" forecast forecast.StartPointForecast forecast.StartPointForecast.ArrivalUtc) id
     let getDestinationMeteogram (id: string) : HttpHandler = getSvg (fun forecast -> Meteogram.renderPoint "Destination" forecast forecast.DestinationPointForecast forecast.DestinationPointForecast.ArrivalUtc) id
+
+    type private LocationMeteogramRequest = {
+        Position: Position
+        Width: int
+        Height: int
+        StartTime: DateTimeOffset
+    }
+
+    let private parseLocationMeteogramRequest (now: DateTimeOffset) (query: Microsoft.AspNetCore.Http.IQueryCollection) =
+        let parseFloat name fallback =
+            match query.TryGetValue name with
+            | true, value ->
+                match Double.TryParse(string value, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture) with
+                | true, number when Double.IsFinite number -> Ok number
+                | _ -> Error { Field = name; Message = "must be a finite number." }
+            | _ -> Ok fallback
+        let parseInt name fallback =
+            match query.TryGetValue name with
+            | true, value ->
+                match Int32.TryParse(string value, Globalization.NumberStyles.Integer, Globalization.CultureInfo.InvariantCulture) with
+                | true, number -> Ok number
+                | _ -> Error { Field = name; Message = "must be an integer." }
+            | _ -> Ok fallback
+        let parseTime =
+            match query.TryGetValue "startTime" with
+            | true, value ->
+                let formats = [| "yyyy-MM-dd'T'HH:mmK"; "yyyy-MM-dd'T'HH:mm:ssK"; "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK" |]
+                match DateTimeOffset.TryParseExact(string value, formats, Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.AssumeUniversal ||| Globalization.DateTimeStyles.AdjustToUniversal) with
+                | true, time -> Ok time
+                | _ -> Error { Field = "startTime"; Message = "must be an ISO 8601 timestamp." }
+            | _ -> Ok now
+        let latitude = parseFloat "latitude" 59.566
+        let longitude = parseFloat "longitude" 10.876
+        let width = parseInt "width" 900
+        let height = parseInt "height" 300
+        let validateRange field minimum maximum result =
+            match result with
+            | Error problem -> [ problem ]
+            | Ok value when value < minimum || value > maximum -> [ { Field = field; Message = $"must be between {minimum} and {maximum}." } ]
+            | Ok _ -> []
+        let issues =
+            validateRange "latitude" -90.0 90.0 latitude
+            @ validateRange "longitude" -180.0 180.0 longitude
+            @ validateRange "width" 200 4000 width
+            @ validateRange "height" 160 2000 height
+            @ (match parseTime with Error problem -> [problem] | Ok _ -> [])
+        match latitude, longitude, width, height, parseTime with
+        | Ok latitude, Ok longitude, Ok width, Ok height, Ok startTime when issues.IsEmpty ->
+            Ok { Position = { Latitude = latitude; Longitude = longitude }; Width = width; Height = height; StartTime = startTime }
+        | _ -> Error issues
+
+    let getLocationMeteogram: HttpHandler =
+        fun next context -> task {
+            let environment = context.RequestServices.GetRequiredService<ForecastService.Environment>()
+            let now = (environment :> ForecastService.IProvideClock).Clock.UtcNow
+            match parseLocationMeteogramRequest now context.Request.Query with
+            | Error issues -> return! errorResponse (Validation issues) next context
+            | Ok request ->
+                match! ForecastService.createLocationForecast environment request.Position request.StartTime context.RequestAborted with
+                | Error issue -> return! errorResponse issue next context
+                | Ok forecast ->
+                    context.Response.ContentType <- "image/svg+xml; charset=utf-8"
+                    do! context.Response.WriteAsync(Meteogram.renderLocation request.Width request.Height forecast.Metadata forecast.PointForecast, context.RequestAborted)
+                    return Some context
+        }

@@ -34,6 +34,36 @@ export function apiBaseUrl() {
   return window.location.port === "5173" ? "http://localhost:5080" : "";
 }
 
+export function currentPage() {
+  return window.location.pathname.replace(/\/$/, "") || "/";
+}
+
+export function locationMeteogramValue(name) {
+  const parameters = new URLSearchParams(window.location.search);
+  const defaults = { latitude: "59.566", longitude: "10.876", width: "900", height: "300" };
+  if (parameters.has(name)) return parameters.get(name);
+  if (name === "startTime") return new Date().toISOString().slice(0, 16);
+  return defaults[name] ?? "";
+}
+
+export function hasLocationMeteogramRequest() {
+  return new URLSearchParams(window.location.search).get("requested") === "1";
+}
+
+export function locationMeteogramUrl(baseUrl) {
+  const apiRoot = baseUrl.replace(/\/$/, "");
+  const url = new URL(apiRoot + "/api/v1/meteogram.svg", (apiRoot || window.location.origin) + "/");
+  for (const name of ["latitude", "longitude", "width", "height", "startTime"]) {
+    url.searchParams.set(name, locationMeteogramValue(name));
+  }
+  return url.toString();
+}
+
+export function showLocationMeteogramError() {
+  const status = document.getElementById("location-meteogram-error");
+  if (status) status.textContent = "The meteogram could not be loaded. Check the location and start time, then try again.";
+}
+
 export function currentPosition() {
   if (!navigator.geolocation) return Promise.resolve(null);
   return new Promise((resolve) => {

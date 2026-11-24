@@ -520,7 +520,7 @@ module EcmwfOpenData =
                     | Ok values ->
                         let forecasts = values |> List.map (fun item ->
                             if seriesWindow start finish item.Hours then
-                                Ok ({ Position = item.Sample.Position; Hours = item.Hours }: Weather.LocationForecast)
+                                Ok ({ Position = item.Sample.Position; Hours = item.Hours; Metadata = item.Metadata }: Weather.LocationForecast)
                             else Error(MissingCoverage "ECMWF forecast does not cover the complete endpoint window."))
                         return forecasts |> List.fold (fun state value ->
                             match state, value with

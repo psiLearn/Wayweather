@@ -1,6 +1,6 @@
 # Wayweather client
 
-This F# Fable/Elmish browser app draws a supplied route with a Leaflet map view implemented in F#. A small JavaScript adapter handles GPX/GeoJSON file parsing and downloads. The client submits routes to the Giraffe API and displays the returned SVG meteogram.
+This F# Fable/Elmish browser app draws a supplied route with a Leaflet map view implemented in F#. A small JavaScript adapter handles GPX/GeoJSON file parsing and downloads. The client submits routes to the Giraffe API and displays the returned SVG meteogram. The standalone location meteogram page accepts coordinates, chart dimensions, and a UTC start time.
 
 ## Run locally
 
@@ -16,6 +16,8 @@ Start the client in another terminal:
 2. Run `npm install`.
 3. Run `npm start` (Fable compiles the app before starting Vite and watches F# changes afterward).
 4. Open <http://localhost:5173>.
+
+Use **Location meteogram** in the navigation or open <http://localhost:5173/meteogram> to create a chart for one location. Its defaults are latitude `59.566`, longitude `10.876`, width `900`, height `300`, and the current UTC time.
 
 The API development CORS policy allows the Vite client origins on port 5173. The API base URL defaults to http://localhost:5080 during Vite development.
 

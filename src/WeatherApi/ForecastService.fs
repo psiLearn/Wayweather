@@ -17,6 +17,11 @@ module ForecastService =
         Destination: PointForecast
     }
 
+    type LocationChart = {
+        PointForecast: PointForecast
+        Metadata: ProviderMetadata
+    }
+
     let private floorHour (time: DateTimeOffset) =
         let utc = time.ToUniversalTime()
         DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero)
@@ -137,6 +142,55 @@ module ForecastService =
             Samples = samples
             ArrivalUtc = arrivalUtc
         }
+
+    let private fetchLocationWindow (elevationProvider: Elevation.IElevationProvider) (weatherProvider: Weather.IWeatherProvider)
+        (position: Position) (startUtc: DateTimeOffset) (endUtc: DateTimeOffset) (cancellationToken: CancellationToken) = task {
+        let sample = { Position = position; Distance = 0.0<km>; ArrivalUtc = startUtc; TerrainElevation = None }
+        match! elevationProvider.Enrich([sample], cancellationToken) with
+        | Error issue -> return Error issue
+        | Ok [ enriched ] when enriched.Sample.Position = position ->
+            let windowSample = { enriched.Sample with ArrivalUtc = startUtc }
+            match! weatherProvider.GetSurfaceWindow([windowSample], startUtc, endUtc, cancellationToken) with
+            | Error issue -> return Error issue
+            | Ok [ location ] when location.Position = position -> return Ok(enriched, location)
+            | Ok _ -> return Error(ProviderUnavailable "Weather provider returned an unexpected location or number of forecasts.")
+        | Ok _ -> return Error(ProviderUnavailable "Elevation provider returned an unexpected location or number of results.")
+    }
+
+    /// Fetches the elevation and provider window for one location and assembles the chart data.
+    let createLocationForecast<'env when 'env :> IProvideWeatherApiOptions and 'env :> IProvideElevationProvider and 'env :> IProvideWeatherProvider and 'env :> IProvideClock>
+        (env: 'env) (position: Position) (startUtc: DateTimeOffset) (cancellationToken: CancellationToken) = task {
+        let options = env.WeatherApiOptions
+        match Configuration.validate options with
+        | _ :: _ as issues ->
+            return Error(Validation(issues |> List.map (fun message -> { Field = "configuration"; Message = message })))
+        | [] when startUtc > DateTimeOffset.MaxValue.AddDays(-float options.ForecastHorizonDays) ->
+            return Error(Validation [{ Field = "startTime"; Message = "is too late to fit the configured forecast window." }])
+        | [] ->
+            let endUtc = startUtc.AddDays(float options.ForecastHorizonDays)
+            let now = env.Clock.UtcNow
+            let earliestStart = floorHour now
+            let latestEnd = floorHour (now.AddDays(float options.ForecastHorizonDays))
+            if floorHour startUtc < earliestStart || floorHour endUtc > latestEnd then
+                return Error(Validation [{ Field = "startTime"; Message = $"The complete {options.ForecastHorizonDays}-day chart window must fit within the current forecast horizon." }])
+            else
+                match! fetchLocationWindow env.ElevationProvider env.WeatherProvider position startUtc endUtc cancellationToken with
+                | Error issue -> return Error issue
+                | Ok (enriched, location) ->
+                    let point = createPointForecast position enriched.Sample.TerrainElevation startUtc endUtc None location
+                    let source = location.Metadata
+                    let metadata = {
+                        Provider = source.Provider
+                        Model = source.Model
+                        RetrievedAtUtc = source.RetrievedAtUtc
+                        ModelRunUtc = source.ModelRunUtc
+                        ElevationSource = enriched.Provenance.Dataset
+                        HeightReference = enriched.Provenance.VerticalReference
+                        VerticalProfileHeightReference = None
+                        Attribution = List.distinct (enriched.Provenance.Attribution @ source.Attribution)
+                    }
+                    return Ok { PointForecast = point; Metadata = metadata }
+    }
 
     let private pointForecasts (route: Route.TimedRoute) (enriched: Elevation.EnrichedSample list)
         (window: PointForecastWindow) (locations: Weather.LocationForecast list) =
