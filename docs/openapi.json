@@ -31,7 +31,7 @@
       "get": {
         "operationId": "getLocationMeteogram",
         "summary": "Render a location meteogram as SVG",
-        "description": "Renders the provider-horizon forecast for one location. The complete chart window must fit within WeatherApi:ForecastHorizonDays.",
+        "description": "Renders the provider-horizon forecast for one location, including an atmospheric cross-section when optional pressure-level data is available. Profile failure leaves the surface chart available. The default 300-pixel height scales the complete tall chart down; a height around 1200 is recommended for full-scale display. The complete chart window must fit within WeatherApi:ForecastHorizonDays.",
         "parameters": [
           { "name": "latitude", "in": "query", "required": false, "schema": { "type": "number", "minimum": -90, "maximum": 90, "default": 59.566 } },
           { "name": "longitude", "in": "query", "required": false, "schema": { "type": "number", "minimum": -180, "maximum": 180, "default": 10.876 } },

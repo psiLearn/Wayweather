@@ -17,7 +17,7 @@ Start the client in another terminal:
 3. Run `npm start` (Fable compiles the app before starting Vite and watches F# changes afterward).
 4. Open <http://localhost:5173>.
 
-Use **Location meteogram** in the navigation or open <http://localhost:5173/meteogram> to create a chart for one location. Its defaults are latitude `59.566`, longitude `10.876`, width `900`, height `300`, and the current UTC time.
+Use **Location meteogram** in the navigation or open <http://localhost:5173/meteogram> to create a chart for one location. The page defaults are latitude `59.566`, longitude `10.876`, width `900`, height `1200`, and the current UTC time. The taller page default keeps the atmospheric cross-section readable; the API itself defaults to height `300` when the parameter is omitted.
 
 The API development CORS policy allows the Vite client origins on port 5173. The API base URL defaults to http://localhost:5080 during Vite development.
 

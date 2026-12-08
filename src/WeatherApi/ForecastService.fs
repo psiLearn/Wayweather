@@ -157,6 +157,31 @@ module ForecastService =
         | Ok _ -> return Error(ProviderUnavailable "Elevation provider returned an unexpected location or number of results.")
     }
 
+    let private fetchLocationVerticalWindow (weatherProvider: Weather.IWeatherProvider) (sample: TimedSample)
+        (startUtc: DateTimeOffset) (endUtc: DateTimeOffset) (cancellationToken: CancellationToken) = task {
+        match weatherProvider with
+        | :? Weather.IWeatherFastVerticalWindowProvider as provider ->
+            match! provider.GetVerticalWindowFast([sample], startUtc, endUtc, cancellationToken) with
+            | Ok profiles -> return Some profiles
+            | Error _ -> return None
+        | :? Weather.IWeatherVerticalWindowProvider as provider ->
+            match! provider.GetVerticalWindow([sample], startUtc, endUtc, cancellationToken) with
+            | Ok profiles -> return Some profiles
+            | Error _ -> return None
+        | _ -> return None
+    }
+
+    let private attachLocationProfile (position: Position) (profiles: Weather.VerticalSeries list) (point: PointForecast) =
+        match profiles with
+        | [profile] when profile.Sample.Position = position ->
+            let samples =
+                point.Samples
+                |> List.map (fun sample ->
+                    let result = Vertical.atArrival sample.RouteSample profile
+                    { sample with VerticalProfile = result.Profile; QualityFlags = List.distinct(sample.QualityFlags @ result.QualityFlags) })
+            { point with Samples = samples }, profile.Attribution
+        | _ -> point, []
+
     /// Fetches the elevation and provider window for one location and assembles the chart data.
     let createLocationForecast<'env when 'env :> IProvideWeatherApiOptions and 'env :> IProvideElevationProvider and 'env :> IProvideWeatherProvider and 'env :> IProvideClock>
         (env: 'env) (position: Position) (startUtc: DateTimeOffset) (cancellationToken: CancellationToken) = task {
@@ -177,7 +202,14 @@ module ForecastService =
                 match! fetchLocationWindow env.ElevationProvider env.WeatherProvider position startUtc endUtc cancellationToken with
                 | Error issue -> return Error issue
                 | Ok (enriched, location) ->
+                    let sample = { enriched.Sample with ArrivalUtc = startUtc }
+                    let! vertical = fetchLocationVerticalWindow env.WeatherProvider sample startUtc endUtc cancellationToken
+                    cancellationToken.ThrowIfCancellationRequested()
                     let point = createPointForecast position enriched.Sample.TerrainElevation startUtc endUtc None location
+                    let point, verticalAttribution =
+                        vertical
+                        |> Option.map (fun profiles -> attachLocationProfile position profiles point)
+                        |> Option.defaultValue (point, [])
                     let source = location.Metadata
                     let metadata = {
                         Provider = source.Provider
@@ -186,8 +218,8 @@ module ForecastService =
                         ModelRunUtc = source.ModelRunUtc
                         ElevationSource = enriched.Provenance.Dataset
                         HeightReference = enriched.Provenance.VerticalReference
-                        VerticalProfileHeightReference = None
-                        Attribution = List.distinct (enriched.Provenance.Attribution @ source.Attribution)
+                        VerticalProfileHeightReference = Some Vertical.heightReference
+                        Attribution = List.distinct (enriched.Provenance.Attribution @ source.Attribution @ verticalAttribution)
                     }
                     return Ok { PointForecast = point; Metadata = metadata }
     }

@@ -19,6 +19,7 @@ const forecast = {
 };
 
 const chart = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 180"><rect width="600" height="180" fill="#fff"/><text x="20" y="40">Weather along the way</text></svg>';
+const locationChart = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1200" viewBox="0 0 1100 1140"><rect width="1100" height="1140" fill="#fff"/><text x="20" y="40">Location atmospheric forecast</text></svg>';
 const transparentTile = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=",
   "base64"
@@ -133,7 +134,8 @@ test("location meteogram page submits its controls and displays the SVG", async 
   let imageRequest;
   await page.route("**/api/v1/meteogram.svg**", async (route) => {
     imageRequest = route.request().url();
-    await route.fulfill({ status: 200, contentType: "image/svg+xml", body: chart });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.fulfill({ status: 200, contentType: "image/svg+xml", body: locationChart });
   });
 
   await page.goto("/meteogram");
@@ -141,7 +143,7 @@ test("location meteogram page submits its controls and displays the SVG", async 
   await expect(page.getByLabel("Latitude")).toHaveValue("59.566");
   await expect(page.getByLabel("Longitude")).toHaveValue("10.876");
   await expect(page.getByLabel("Chart width")).toHaveValue("900");
-  await expect(page.getByLabel("Chart height")).toHaveValue("300");
+  await expect(page.getByLabel("Chart height")).toHaveValue("1200");
 
   await page.getByLabel("Latitude").fill("47.421");
   await page.getByLabel("Longitude").fill("10.985");
@@ -151,9 +153,13 @@ test("location meteogram page submits its controls and displays the SVG", async 
   await page.getByRole("button", { name: "Get meteogram" }).click();
 
   await expect(page.getByRole("heading", { name: "Location meteogram" })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Loading the surface forecast and atmospheric profile…");
   const image = page.getByRole("img", { name: "Weather meteogram for the selected location" });
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
+  await expect.poll(() => image.evaluate((element) => element.naturalHeight)).toBe(1200);
+  await expect(image).toHaveCSS("min-height", "520px");
+  await expect(page.getByRole("status")).toBeHidden();
   const requestUrl = new URL(imageRequest);
   expect(requestUrl.pathname).toBe("/api/v1/meteogram.svg");
   expect(requestUrl.searchParams.get("latitude")).toBe("47.421");

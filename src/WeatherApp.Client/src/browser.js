@@ -40,7 +40,7 @@ export function currentPage() {
 
 export function locationMeteogramValue(name) {
   const parameters = new URLSearchParams(window.location.search);
-  const defaults = { latitude: "59.566", longitude: "10.876", width: "900", height: "300" };
+  const defaults = { latitude: "59.566", longitude: "10.876", width: "900", height: "1200" };
   if (parameters.has(name)) return parameters.get(name);
   if (name === "startTime") return new Date().toISOString().slice(0, 16);
   return defaults[name] ?? "";
@@ -60,8 +60,14 @@ export function locationMeteogramUrl(baseUrl) {
 }
 
 export function showLocationMeteogramError() {
+  hideLocationMeteogramLoading();
   const status = document.getElementById("location-meteogram-error");
   if (status) status.textContent = "The meteogram could not be loaded. Check the location and start time, then try again.";
+}
+
+export function hideLocationMeteogramLoading() {
+  const status = document.getElementById("location-meteogram-loading");
+  if (status) status.textContent = "";
 }
 
 export function currentPosition() {

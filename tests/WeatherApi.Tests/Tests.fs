@@ -50,7 +50,16 @@ type private FixtureHandler(surfaceBody: string, verticalBody: string) =
     override _.SendAsync(request, _) =
         let query = Uri.UnescapeDataString(request.RequestUri.Query)
         let body =
-            if query.Contains("temperature_1000hPa", StringComparison.Ordinal) then verticalBody
+            if query.Contains("temperature_1000hPa", StringComparison.Ordinal) then
+                let locations = JsonNode.Parse(verticalBody).AsArray()
+                let requestedCount =
+                    query.TrimStart('?').Split('&')
+                    |> Array.tryPick (fun pair ->
+                        let parts = pair.Split('=', 2)
+                        if parts.Length = 2 && parts[0] = "latitude" then Some(parts[1].Split(',').Length) else None)
+                    |> Option.defaultValue locations.Count
+                while locations.Count > requestedCount do locations.RemoveAt(locations.Count - 1)
+                locations.ToJsonString()
             else
                 let parameter name =
                     query.TrimStart('?').Split('&')
@@ -371,6 +380,14 @@ let ``GET meteogram uses documented defaults and returns requested dimensions`` 
     Assert.Equal("300", root.Attribute(XName.Get "height").Value)
     Assert.Equal("xMidYMid meet", root.Attribute(XName.Get "preserveAspectRatio").Value)
     Assert.Contains("Forecast window: 2026-10-20 21:00", root.Value)
+    Assert.Contains("Atmosphere", root.Value)
+    Assert.True(
+        root.Descendants()
+        |> Seq.exists (fun node ->
+            node.Attribute(XName.Get "data-series")
+            |> Option.ofObj
+            |> Option.exists (fun value -> value.Value = "temperatureContour")),
+        "The available pressure-level fixture should render temperature contours.")
     let sample = Assert.Single elevation.LastSamples
     Assert.Equal(59.566, sample.Position.Latitude)
     Assert.Equal(10.876, sample.Position.Longitude)

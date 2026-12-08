@@ -104,6 +104,9 @@ module BrowserInterop =
     [<Import("showLocationMeteogramError", "./browser.js")>]
     let showLocationMeteogramError () : unit = jsNative
 
+    [<Import("hideLocationMeteogramLoading", "./browser.js")>]
+    let hideLocationMeteogramLoading () : unit = jsNative
+
     [<Import("toggleFullscreen", "./browser.js")>]
     let toggleFullscreen (elementId: string) : JS.Promise<unit> = jsNative
 
@@ -716,7 +719,7 @@ let private locationMeteogramView (model: Model) dispatch =
                                     Html.div [
                                         prop.className "submit-row location-submit-row"
                                         prop.children [
-                                            text "speed-note" "The chart covers the configured forecast horizon."
+                                            text "speed-note" "Atmospheric profile data is included when available."
                                             Html.button [
                                                 prop.type' "submit"
                                                 prop.className "submit-button"
@@ -740,10 +743,17 @@ let private locationMeteogramView (model: Model) dispatch =
                                         prop.onClick (fun _ -> BrowserInterop.toggleFullscreen "location-meteogram-viewer" |> ignore)
                                         prop.text "⛶ Meteogram"
                                     ]
+                                    Html.p [
+                                        prop.id "location-meteogram-loading"
+                                        prop.className "status-message location-meteogram-loading"
+                                        prop.role "status"
+                                        prop.text "Loading the surface forecast and atmospheric profile…"
+                                    ]
                                     Html.img [
                                         prop.src (BrowserInterop.locationMeteogramUrl (BrowserInterop.apiBaseUrl ()))
                                         prop.alt "Weather meteogram for the selected location"
                                         prop.className "meteogram location-meteogram"
+                                        prop.custom("onLoad", (fun _ -> BrowserInterop.hideLocationMeteogramLoading ()))
                                         prop.custom("onError", (fun _ -> BrowserInterop.showLocationMeteogramError ()))
                                     ]
                                     Html.p [ prop.id "location-meteogram-error"; prop.className "error-message"; prop.role "alert" ]
