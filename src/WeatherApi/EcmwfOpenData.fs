@@ -52,8 +52,21 @@ module EcmwfOpenData =
             | _ -> None
         | _ -> None
 
-    /// Reads ECMWF's JSON-lines index and returns the byte range for one named field.
-    let parseIndex (parameter: string) (body: string) =
+    let private parseIndexRecord (matches: JsonElement -> bool) (line: string) =
+        try
+            use document = JsonDocument.Parse line
+            let record = document.RootElement
+            if record.ValueKind <> JsonValueKind.Object then
+                Error(ProviderUnavailable "ECMWF returned an invalid field index record.")
+            elif not (matches record) then Ok None
+            else
+                match tryInt64 record "_offset", tryInt64 record "_length" with
+                | Some offset, Some length when offset >= 0L && length > 0L && offset <= Int64.MaxValue - length ->
+                    Ok(Some { Offset = offset; Length = length })
+                | _ -> Error(ProviderUnavailable "ECMWF index contained an invalid byte range.")
+        with :? JsonException -> Error(ProviderUnavailable "ECMWF returned a malformed field index.")
+
+    let private parseIndexRecords (matches: JsonElement -> bool) (body: string) =
         if String.IsNullOrWhiteSpace body then Error(ProviderUnavailable "ECMWF returned an empty field index.")
         else
             let records = body.Split([| '\n'; '\r' |], StringSplitOptions.RemoveEmptyEntries)
@@ -61,51 +74,27 @@ module EcmwfOpenData =
                 match failure with
                 | Some _ -> matched, failure
                 | None ->
-                    try
-                        use document = JsonDocument.Parse line
-                        let record = document.RootElement
-                        if record.ValueKind <> JsonValueKind.Object then
-                            matched, Some(ProviderUnavailable "ECMWF returned an invalid field index record.")
-                        elif tryString record "param" = Some parameter
-                           && (tryString record "levtype" |> Option.forall (fun level -> level = "sfc")) then
-                            match tryInt64 record "_offset", tryInt64 record "_length" with
-                            | Some offset, Some length when offset >= 0L && length > 0L && offset <= Int64.MaxValue - length ->
-                                Some { Offset = offset; Length = length }, None
-                            | _ -> matched, Some(ProviderUnavailable "ECMWF index contained an invalid byte range.")
-                        else matched, None
-                    with :? JsonException -> matched, Some(ProviderUnavailable "ECMWF returned a malformed field index.")
+                    match parseIndexRecord matches line with
+                    | Ok(Some range) -> Some range, None
+                    | Ok None -> matched, None
+                    | Error issue -> matched, Some issue
             let matched, failure = records |> Array.fold readRecord (None, None)
             match failure, matched with
             | Some issue, _ -> Error issue
             | None, range -> Ok range
 
+    /// Reads ECMWF's JSON-lines index and returns the byte range for one named field.
+    let parseIndex (parameter: string) (body: string) =
+        parseIndexRecords (fun record ->
+            tryString record "param" = Some parameter
+            && (tryString record "levtype" |> Option.forall (fun level -> level = "sfc"))) body
+
     /// Reads the JSON-lines index for a specific ECMWF pressure-level field.
     let parsePressureIndex (parameter: string) (pressureHpa: int) (body: string) =
-        if String.IsNullOrWhiteSpace body then Error(ProviderUnavailable "ECMWF returned an empty field index.")
-        else
-            let records = body.Split([| '\n'; '\r' |], StringSplitOptions.RemoveEmptyEntries)
-            let readRecord (matched: ByteRange option, failure: AppError option) (line: string) =
-                match failure with
-                | Some _ -> matched, failure
-                | None ->
-                    try
-                        use document = JsonDocument.Parse line
-                        let record = document.RootElement
-                        if record.ValueKind <> JsonValueKind.Object then
-                            matched, Some(ProviderUnavailable "ECMWF returned an invalid field index record.")
-                        elif tryString record "param" = Some parameter
-                             && tryString record "levtype" = Some "pl"
-                             && tryInt64OrString record "levelist" = Some(int64 pressureHpa) then
-                            match tryInt64 record "_offset", tryInt64 record "_length" with
-                            | Some offset, Some length when offset >= 0L && length > 0L && offset <= Int64.MaxValue - length ->
-                                Some { Offset = offset; Length = length }, None
-                            | _ -> matched, Some(ProviderUnavailable "ECMWF index contained an invalid byte range.")
-                        else matched, None
-                    with :? JsonException -> matched, Some(ProviderUnavailable "ECMWF returned a malformed field index.")
-            let matched, failure = records |> Array.fold readRecord (None, None)
-            match failure, matched with
-            | Some issue, _ -> Error issue
-            | None, range -> Ok range
+        parseIndexRecords (fun record ->
+            tryString record "param" = Some parameter
+            && tryString record "levtype" = Some "pl"
+            && tryInt64OrString record "levelist" = Some(int64 pressureHpa)) body
 
     let private validateSamples (samples: TimedSample list) =
         if samples |> List.exists (fun sample ->

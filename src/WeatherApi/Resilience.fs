@@ -95,6 +95,78 @@ module Upstream =
 
     type private SendFailure = CallerCancelled | DeadlineExpired | TransportFailure
 
+    type private AttemptState = {
+        Attempt: int
+        Response: HttpResponseMessage option
+        Failure: SendFailure option
+    }
+
+    let private retryFailure (callerToken: CancellationToken) =
+        if callerToken.IsCancellationRequested then CallerCancelled else DeadlineExpired
+
+    let private sendWithAttemptGate
+        (attemptGate: CancellationToken -> (unit -> Task<HttpResponseMessage>) -> Task<HttpResponseMessage>)
+        (gate: UpstreamGate) (client: HttpClient) (requestFactory: unit -> HttpRequestMessage)
+        (callerToken: CancellationToken) (deadline: CancellationToken) = task {
+        let sendAttempt () = task {
+            do! gate.WaitAsync deadline
+            try
+                use request = requestFactory ()
+                return! client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline)
+            finally
+                gate.Release()
+        }
+        try
+            let! response = attemptGate deadline sendAttempt
+            return Ok response
+        with
+        | :? HttpRequestException -> return Error TransportFailure
+        | :? OperationCanceledException -> return Error(retryFailure callerToken)
+    }
+
+    let private waitBeforeRetry (callerToken: CancellationToken) (deadline: CancellationToken) (delay: TimeSpan) = task {
+        try
+            if delay > TimeSpan.Zero then do! Task.Delay(delay, deadline)
+            return Ok ()
+        with :? OperationCanceledException -> return Error(retryFailure callerToken)
+    }
+
+    let private retryAttempt (callerToken: CancellationToken) (deadline: CancellationToken)
+        (state: AttemptState) (delay: TimeSpan) = task {
+        match! waitBeforeRetry callerToken deadline delay with
+        | Ok () -> return { state with Attempt = state.Attempt + 1 }
+        | Error failure -> return { state with Failure = Some failure }
+    }
+
+    let private processAttemptResult (callerToken: CancellationToken) (deadline: CancellationToken) maxAttempts
+        (state: AttemptState) (responseOrFailure: Result<HttpResponseMessage, SendFailure>) = task {
+        match responseOrFailure with
+        | Error CallerCancelled -> return { state with Failure = Some CallerCancelled }
+        | Error DeadlineExpired -> return { state with Failure = Some DeadlineExpired }
+        | Error TransportFailure when state.Attempt < maxAttempts ->
+            let delay = TimeSpan.FromMilliseconds(float (200 * (1 <<< state.Attempt)))
+            return! retryAttempt callerToken deadline state delay
+        | Error TransportFailure -> return { state with Failure = Some TransportFailure }
+        | Ok response when not response.IsSuccessStatusCode && isRetryable response.StatusCode && state.Attempt < maxAttempts ->
+            let delay = retryDelay response state.Attempt
+            response.Dispose()
+            return! retryAttempt callerToken deadline state delay
+        | Ok response -> return { state with Response = Some response }
+    }
+
+    let private finishRequest (callerToken: CancellationToken) (deadline: CancellationToken)
+        (consume: HttpResponseMessage -> CancellationToken -> Task<'value>) (state: AttemptState) : Task<'value> =
+        task {
+            match state.Failure, state.Response with
+            | Some CallerCancelled, _ -> return raise (OperationCanceledException(callerToken))
+            | Some DeadlineExpired, _ -> return raise (TimeoutException("Upstream request deadline expired."))
+            | Some TransportFailure, _ -> return raise (HttpRequestException("Upstream request failed after bounded retries."))
+            | None, Some response ->
+                use response = response
+                return! consume response deadline
+            | None, None -> return raise (HttpRequestException("Upstream retry policy ended without a response."))
+        }
+
     /// Retries transient HTTP failures and consumes the final response within one overall deadline.
     let executeWithAttemptGate
         (attemptGate: CancellationToken -> (unit -> Task<HttpResponseMessage>) -> Task<HttpResponseMessage>)
@@ -102,58 +174,13 @@ module Upstream =
         (consume: HttpResponseMessage -> CancellationToken -> Task<'value>) (callerToken: CancellationToken) : Task<'value> = task {
         use deadline = CancellationTokenSource.CreateLinkedTokenSource callerToken
         deadline.CancelAfter(TimeSpan.FromSeconds(float options.RequestTimeoutSeconds))
-        let mutable attempt = 0
-        let mutable result: HttpResponseMessage option = None
-        let mutable failure: SendFailure option = None
-        while result.IsNone && failure.IsNone && attempt <= options.MaxRetryAttempts do
+        let mutable state = { Attempt = 0; Response = None; Failure = None }
+        while state.Response.IsNone && state.Failure.IsNone && state.Attempt <= options.MaxRetryAttempts do
             deadline.Token.ThrowIfCancellationRequested()
-            let sendAttempt () = task {
-                do! gate.WaitAsync deadline.Token
-                try
-                    use request = requestFactory ()
-                    return! client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
-                finally
-                    gate.Release()
-            }
-            let! responseOrFailure = task {
-                try
-                    let! response = attemptGate deadline.Token sendAttempt
-                    return Ok response
-                with
-                | :? HttpRequestException -> return Error TransportFailure
-                | :? OperationCanceledException ->
-                    if callerToken.IsCancellationRequested then return Error CallerCancelled
-                    else return Error DeadlineExpired
-            }
-            match responseOrFailure with
-            | Error CallerCancelled -> failure <- Some CallerCancelled
-            | Error DeadlineExpired -> failure <- Some DeadlineExpired
-            | Error TransportFailure when attempt < options.MaxRetryAttempts ->
-                try
-                    do! Task.Delay(TimeSpan.FromMilliseconds(float (200 * (1 <<< attempt))), deadline.Token)
-                    attempt <- attempt + 1
-                with :? OperationCanceledException ->
-                    if callerToken.IsCancellationRequested then failure <- Some CallerCancelled
-                    else failure <- Some DeadlineExpired
-            | Error TransportFailure -> failure <- Some TransportFailure
-            | Ok response when not response.IsSuccessStatusCode && isRetryable response.StatusCode && attempt < options.MaxRetryAttempts ->
-                let delay = retryDelay response attempt
-                response.Dispose()
-                try
-                    if delay > TimeSpan.Zero then do! Task.Delay(delay, deadline.Token)
-                    attempt <- attempt + 1
-                with :? OperationCanceledException ->
-                    if callerToken.IsCancellationRequested then failure <- Some CallerCancelled
-                    else failure <- Some DeadlineExpired
-            | Ok response -> result <- Some response
-        match failure, result with
-        | Some CallerCancelled, _ -> return raise (OperationCanceledException(callerToken))
-        | Some DeadlineExpired, _ -> return raise (TimeoutException("Upstream request deadline expired."))
-        | Some TransportFailure, _ -> return raise (HttpRequestException("Upstream request failed after bounded retries."))
-        | None, Some response ->
-            use response = response
-            return! consume response deadline.Token
-        | None, None -> return raise (HttpRequestException("Upstream retry policy ended without a response."))
+            let! result = sendWithAttemptGate attemptGate gate client requestFactory callerToken deadline.Token
+            let! nextState = processAttemptResult callerToken deadline.Token options.MaxRetryAttempts state result
+            state <- nextState
+        return! finishRequest callerToken deadline.Token consume state
     }
 
     /// Executes every HTTP attempt through the shared concurrency gate without extra pacing.

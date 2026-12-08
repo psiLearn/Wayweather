@@ -17,6 +17,12 @@ module ForecastService =
         Destination: PointForecast
     }
 
+    type private ValidatedRouteRequest = {
+        Options: WeatherApiOptions
+        Route: Route.TimedRoute
+        Window: PointForecastWindow
+    }
+
     type LocationChart = {
         PointForecast: PointForecast
         Metadata: ProviderMetadata
@@ -299,95 +305,126 @@ module ForecastService =
                     }
                 | _ -> Error(ProviderUnavailable "Providers returned no samples for a valid route.")))
 
+    let private routePointForecastWindow (options: WeatherApiOptions) (now: DateTimeOffset) (request: RouteRequest)
+        (route: Route.TimedRoute) (horizonEnd: DateTimeOffset) =
+        match route.Samples |> List.tryLast with
+        | None -> Error(ProviderUnavailable "The timed route did not include a destination sample.")
+        | Some _ when request.DepartureUtc > DateTimeOffset.MaxValue.AddDays(-9.0) ->
+            Error(MissingCoverage "The nine-day endpoint forecast window exceeds the supported timestamp range.")
+        | Some destination when destination.ArrivalUtc > horizonEnd ->
+            match latestDeparture horizonEnd route.Duration with
+            | Some latest ->
+                let latestText = latest.ToString("yyyy-MM-dd HH:mm 'UTC'", Globalization.CultureInfo.InvariantCulture)
+                Error(Validation [ {
+                    Field = "departureTime"
+                    Message = $"Destination arrival exceeds the configured {options.ForecastHorizonDays}-day provider horizon. For this route, depart by {latestText}."
+                } ])
+            | None ->
+                Error(Validation [ {
+                    Field = "averageSpeedKmh"
+                    Message = "The route duration exceeds the provider forecast horizon; no departure time fits this route."
+                } ])
+        | Some destination -> pointForecastWindow now request.DepartureUtc destination.ArrivalUtc horizonEnd
+
+    let private validateRouteRequest<'env when 'env :> IProvideWeatherApiOptions and 'env :> IProvideClock>
+        (env: 'env) (request: RouteRequest) =
+        let options = env.WeatherApiOptions
+        match Configuration.validate options with
+        | _ :: _ as issues ->
+            Error(Validation(issues |> List.map (fun message -> { Field = "configuration"; Message = message })))
+        | [] ->
+            match Route.create (Route.samplingOptions options) request with
+            | Error issue -> Error issue
+            | Ok route ->
+                let horizonEnd = floorHour (env.Clock.UtcNow.AddDays(float options.ForecastHorizonDays))
+                routePointForecastWindow options env.Clock.UtcNow request route horizonEnd
+                |> Result.map (fun window -> { Options = options; Route = route; Window = window })
+
+    let private loadBaseRouteData<'env when 'env :> IProvideElevationProvider and 'env :> IProvideWeatherProvider>
+        (env: 'env) (route: Route.TimedRoute) (cancellationToken: CancellationToken) = task {
+        match! env.ElevationProvider.Enrich(route.Samples, cancellationToken) with
+        | Error issue -> return Error issue
+        | Ok enriched ->
+            cancellationToken.ThrowIfCancellationRequested()
+            match! env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken) with
+            | Error issue -> return Error issue
+            | Ok weather ->
+                cancellationToken.ThrowIfCancellationRequested()
+                return Ok(enriched, weather)
+    }
+
+    let private loadEndpointForecasts<'env when 'env :> IProvideWeatherProvider>
+        (env: 'env) (route: Route.TimedRoute) (enriched: Elevation.EnrichedSample list)
+        (window: PointForecastWindow) (cancellationToken: CancellationToken) = task {
+        let endpoints =
+            match enriched, List.tryLast route.Samples with
+            | first :: _, Some destination -> [ first.Sample; destination ]
+            | _ -> []
+        let windowSamples = endpoints |> List.map (fun sample -> { sample with ArrivalUtc = window.StartUtc })
+        match! env.WeatherProvider.GetSurfaceWindow(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
+        | Error issue -> return Error issue
+        | Ok locations ->
+            return pointForecasts route enriched window locations |> Result.map (fun forecasts -> windowSamples, forecasts)
+    }
+
+    let private loadEndpointProfiles<'env when 'env :> IProvideWeatherProvider>
+        (env: 'env) (includeProfiles: bool) (windowSamples: TimedSample list) (window: PointForecastWindow)
+        (endpoints: EndpointForecasts) (cancellationToken: CancellationToken) = task {
+        if not includeProfiles then return endpoints
+        else
+            match env.WeatherProvider with
+            | :? Weather.IWeatherFastVerticalWindowProvider as provider ->
+                match! provider.GetVerticalWindowFast(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
+                | Ok profiles -> return attachPointProfiles windowSamples profiles endpoints
+                | Error _ -> return endpoints
+            | :? Weather.IWeatherVerticalWindowProvider as provider ->
+                match! provider.GetVerticalWindow(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
+                | Ok profiles -> return attachPointProfiles windowSamples profiles endpoints
+                | Error _ -> return endpoints
+            | _ -> return endpoints
+    }
+
+    let private selectRouteWeather<'env when 'env :> IProvideWeatherProvider>
+        (env: 'env) (enriched: Elevation.EnrichedSample list) (weather: Weather.SurfaceSeries list)
+        (cancellationToken: CancellationToken) = task {
+        let fallbackSelected =
+            match env.WeatherProvider with
+            | :? Weather.IWeatherProviderSelection as selection -> selection.IsUsingEcmwfFallback
+            | _ -> false
+        let routeWeatherUsesFallback = weather |> List.exists (fun series -> series.Metadata.Provider <> "ECMWF Open Data")
+        if fallbackSelected && routeWeatherUsesFallback then
+            return! env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken)
+        else return Ok weather
+    }
+
+    let private loadRouteProfiles<'env when 'env :> IProvideWeatherProvider>
+        (env: 'env) (includeProfiles: bool) (enriched: Elevation.EnrichedSample list) (cancellationToken: CancellationToken) = task {
+        if not includeProfiles then return None
+        else
+            match! env.WeatherProvider.GetVertical(enriched |> List.map _.Sample, cancellationToken) with
+            | Error _ -> return None
+            | Ok profiles when verticalProviderAligned enriched profiles -> return Some profiles
+            | Ok _ -> return None
+    }
+
     /// Creates a route forecast; unavailable optional vertical data is represented as gaps and quality flags.
     let create<'env when 'env :> IProvideWeatherApiOptions and 'env :> IProvideElevationProvider and 'env :> IProvideWeatherProvider and 'env :> IProvideClock>
         (env: 'env) (request: RouteRequest) (cancellationToken: CancellationToken) = task {
         cancellationToken.ThrowIfCancellationRequested()
-        let options = env.WeatherApiOptions
-        match Configuration.validate options with
-        | _ :: _ as issues ->
-            return Error(Validation(issues |> List.map (fun message -> { Field = "configuration"; Message = message })))
-        | [] ->
-            match Route.create (Route.samplingOptions options) request with
+        match validateRouteRequest env request with
+        | Error issue -> return Error issue
+        | Ok validated ->
+            match! loadBaseRouteData env validated.Route cancellationToken with
             | Error issue -> return Error issue
-            | Ok route ->
-                let horizonEnd = floorHour (env.Clock.UtcNow.AddDays(float options.ForecastHorizonDays))
-                let pointWindowResult =
-                    match route.Samples |> List.tryLast with
-                    | None -> Error(ProviderUnavailable "The timed route did not include a destination sample.")
-                    | Some _ when request.DepartureUtc > DateTimeOffset.MaxValue.AddDays(-9.0) ->
-                        Error(MissingCoverage "The nine-day endpoint forecast window exceeds the supported timestamp range.")
-                    | Some destination when destination.ArrivalUtc > horizonEnd ->
-                        match latestDeparture horizonEnd route.Duration with
-                        | Some latest ->
-                            let latestText = latest.ToString("yyyy-MM-dd HH:mm 'UTC'", Globalization.CultureInfo.InvariantCulture)
-                            Error(Validation [ {
-                                Field = "departureTime"
-                                Message = $"Destination arrival exceeds the configured {options.ForecastHorizonDays}-day provider horizon. For this route, depart by {latestText}."
-                            } ])
-                        | None ->
-                            Error(Validation [ {
-                                Field = "averageSpeedKmh"
-                                Message = "The route duration exceeds the provider forecast horizon; no departure time fits this route."
-                            } ])
-                    | Some destination -> pointForecastWindow env.Clock.UtcNow request.DepartureUtc destination.ArrivalUtc horizonEnd
-                match pointWindowResult with
+            | Ok(enriched, weather) ->
+                match! loadEndpointForecasts env validated.Route enriched validated.Window cancellationToken with
                 | Error issue -> return Error issue
-                | Ok window ->
-                    match! env.ElevationProvider.Enrich(route.Samples, cancellationToken) with
+                | Ok(windowSamples, endpoints) ->
+                    cancellationToken.ThrowIfCancellationRequested()
+                    let! endpoints = loadEndpointProfiles env request.IncludeVerticalProfile windowSamples validated.Window endpoints cancellationToken
+                    match! selectRouteWeather env enriched weather cancellationToken with
                     | Error issue -> return Error issue
-                    | Ok enriched ->
-                        cancellationToken.ThrowIfCancellationRequested()
-                        match! env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken) with
-                        | Error issue -> return Error issue
-                        | Ok weather ->
-                            cancellationToken.ThrowIfCancellationRequested()
-                            let endpoints =
-                                match enriched, List.tryLast route.Samples with
-                                | first :: _, Some destination -> [first.Sample; destination]
-                                | _ -> []
-                            let windowSamples = endpoints |> List.map (fun sample -> { sample with ArrivalUtc = window.StartUtc })
-                            match! env.WeatherProvider.GetSurfaceWindow(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
-                            | Error issue -> return Error issue
-                            | Ok locations ->
-                                match pointForecasts route enriched window locations with
-                                | Error issue -> return Error issue
-                                | Ok endpointForecasts ->
-                                    cancellationToken.ThrowIfCancellationRequested()
-                                    let! endpointForecasts = task {
-                                        if not request.IncludeVerticalProfile then
-                                            return endpointForecasts
-                                        else
-                                            match env.WeatherProvider with
-                                            | :? Weather.IWeatherFastVerticalWindowProvider as provider ->
-                                                match! provider.GetVerticalWindowFast(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
-                                                | Ok profiles -> return attachPointProfiles windowSamples profiles endpointForecasts
-                                                | Error _ -> return endpointForecasts
-                                            | :? Weather.IWeatherVerticalWindowProvider as provider ->
-                                                match! provider.GetVerticalWindow(windowSamples, window.StartUtc, window.EndUtc, cancellationToken) with
-                                                | Ok profiles -> return attachPointProfiles windowSamples profiles endpointForecasts
-                                                | Error _ -> return endpointForecasts
-                                            | _ -> return endpointForecasts
-                                    }
-                                    let fallbackSelected =
-                                        match env.WeatherProvider with
-                                        | :? Weather.IWeatherProviderSelection as selection -> selection.IsUsingEcmwfFallback
-                                        | _ -> false
-                                    let routeWeatherUsesFallback =
-                                        weather |> List.exists (fun series -> series.Metadata.Provider <> "ECMWF Open Data")
-                                    let! selectedWeather =
-                                        if fallbackSelected && routeWeatherUsesFallback then
-                                            env.WeatherProvider.GetSurface(enriched |> List.map _.Sample, cancellationToken)
-                                        else Task.FromResult(Ok weather)
-                                    match selectedWeather with
-                                    | Error issue -> return Error issue
-                                    | Ok forecastWeather ->
-                                        if not request.IncludeVerticalProfile then
-                                            return buildForecast env options route enriched forecastWeather None false endpointForecasts.Start endpointForecasts.Destination
-                                        else
-                                            match! env.WeatherProvider.GetVertical(enriched |> List.map _.Sample, cancellationToken) with
-                                            | Error _ -> return buildForecast env options route enriched forecastWeather None true endpointForecasts.Start endpointForecasts.Destination
-                                            | Ok profiles ->
-                                                let aligned = verticalProviderAligned enriched profiles
-                                                return buildForecast env options route enriched forecastWeather (if aligned then Some profiles else None) true endpointForecasts.Start endpointForecasts.Destination
+                    | Ok forecastWeather ->
+                        let! profiles = loadRouteProfiles env request.IncludeVerticalProfile enriched cancellationToken
+                        return buildForecast env validated.Options validated.Route enriched forecastWeather profiles request.IncludeVerticalProfile endpoints.Start endpoints.Destination
     }

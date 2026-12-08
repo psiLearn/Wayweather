@@ -25,6 +25,11 @@ module Vertical =
         CloudCoverPercent: float option
     }
 
+    type private ProfileQuality = {
+        Flags: QualityFlag list
+        HasData: bool
+    }
+
     let geopotentialToGeometric (height: float) =
         if Double.IsFinite height && height >= 0.0 && height < earthRadiusM then
             let geometric = earthRadiusM * height / (earthRadiusM - height)
@@ -94,56 +99,56 @@ module Vertical =
                 | _ -> None
             | None -> None
 
+    let private windAtAltitude (atTime: (GridValue list -> float option) -> float option) altitude =
+        let east = atTime (List.tryFind (fun value -> value.AltitudeM = altitude) >> Option.bind _.EastWindMs)
+        let north = atTime (List.tryFind (fun value -> value.AltitudeM = altitude) >> Option.bind _.NorthWindMs)
+        match east, north with
+        | Some east, Some north ->
+            let speed = sqrt (east * east + north * north)
+            let direction =
+                if speed < 1e-9 then None
+                else Some((atan2 (-east) (-north) * 180.0 / Math.PI + 360.0) % 360.0)
+            Some(speed * 1.0<m/s>), direction
+        | _ -> None, None
+
+    let private profileLevel (atTime: (GridValue list -> float option) -> float option) altitude =
+        let interpolateField selector =
+            atTime (List.tryFind (fun value -> value.AltitudeM = altitude) >> Option.bind selector)
+        let windSpeed, windDirection = windAtAltitude atTime altitude
+        {
+            Altitude = altitude * 1.0<m>
+            PressureHpa = interpolateField _.PressureHpa
+            TemperatureC = interpolateField _.TemperatureC
+            RelativeHumidityPercent = interpolateField _.RelativeHumidityPercent
+            WindSpeed = windSpeed
+            WindDirectionDegrees = windDirection
+            CloudCoverPercent = interpolateField _.CloudCoverPercent
+        }
+
+    let private qualityFlags terrain (profile: VerticalWeather list) =
+        let hasData = profile |> List.exists (fun level ->
+            level.TemperatureC.IsSome || level.RelativeHumidityPercent.IsSome
+            || level.WindSpeed.IsSome || level.CloudCoverPercent.IsSome)
+        let belowTerrain = altitudeGridM |> List.exists (fun altitude -> altitude <= float terrain)
+        let outsideCoverage = profile |> List.exists (fun level -> float level.Altitude > float terrain && level.TemperatureC.IsNone)
+        let coverageAboveTerrain = profile |> List.exists (fun level -> float level.Altitude > float terrain && level.TemperatureC.IsSome)
+        {
+            Flags = [ if belowTerrain then yield BelowTerrain
+                      if hasData then yield ApproximateHeightReference
+                      if not coverageAboveTerrain || outsideCoverage then yield OutsideVerticalCoverage
+                      if not hasData then yield VerticalProfileUnavailable ]
+            HasData = hasData
+        }
+
     let private profileAtArrival (sample: TimedSample) (series: VerticalSeries) =
-        let terrain = sample.TerrainElevation
-        match terrain with
+        match sample.TerrainElevation with
         | None -> { Profile = None; QualityFlags = [MissingElevation; VerticalProfileUnavailable] }
         | Some terrain ->
-            let hours = series.Hours
-            let sampledHours = hours |> List.map (fun hour -> hour.TimeUtc, gridAt terrain hour)
-            let atTime select =
-                scalarAt sample.ArrivalUtc select sampledHours
-            let eastAt altitude = atTime (List.tryFind (fun value -> value.AltitudeM = altitude) >> Option.bind _.EastWindMs)
-            let northAt altitude = atTime (List.tryFind (fun value -> value.AltitudeM = altitude) >> Option.bind _.NorthWindMs)
-            let interpolateField selector altitude =
-                atTime (List.tryFind (fun value -> value.AltitudeM = altitude) >> Option.bind (selector))
-            let profile =
-                altitudeGridM
-                |> List.map (fun altitude ->
-                    let east = eastAt altitude
-                    let north = northAt altitude
-                    let windSpeed, windDirection =
-                        match east, north with
-                        | Some east, Some north ->
-                            let speed = sqrt (east * east + north * north)
-                            let direction =
-                                if speed < 1e-9 then None
-                                else Some((atan2 (-east) (-north) * 180.0 / Math.PI + 360.0) % 360.0)
-                            Some(speed * 1.0<m/s>), direction
-                        | _ -> None, None
-                    {
-                        Altitude = altitude * 1.0<m>
-                        PressureHpa = interpolateField _.PressureHpa altitude
-                        TemperatureC = interpolateField _.TemperatureC altitude
-                        RelativeHumidityPercent = interpolateField _.RelativeHumidityPercent altitude
-                        WindSpeed = windSpeed
-                        WindDirectionDegrees = windDirection
-                        CloudCoverPercent = interpolateField _.CloudCoverPercent altitude
-                    })
-            let hasTemperature = profile |> List.exists (fun level -> level.TemperatureC.IsSome)
-            let hasData = profile |> List.exists (fun level ->
-                level.TemperatureC.IsSome || level.RelativeHumidityPercent.IsSome
-                || level.WindSpeed.IsSome || level.CloudCoverPercent.IsSome)
-            let belowTerrain = altitudeGridM |> List.exists (fun altitude -> altitude <= float terrain)
-            let outsideCoverage = profile |> List.exists (fun level -> float level.Altitude > float terrain && level.TemperatureC.IsNone)
-            let coverageAboveTerrain =
-                profile |> List.exists (fun level -> float level.Altitude > float terrain && level.TemperatureC.IsSome)
-            let flags =
-                [ if belowTerrain then yield BelowTerrain
-                  if hasData then yield ApproximateHeightReference
-                  if not coverageAboveTerrain || outsideCoverage then yield OutsideVerticalCoverage
-                  if not hasData then yield VerticalProfileUnavailable ]
-            { Profile = (if hasData then Some profile else None); QualityFlags = flags }
+            let sampledHours = series.Hours |> List.map (fun hour -> hour.TimeUtc, gridAt terrain hour)
+            let atTime select = scalarAt sample.ArrivalUtc select sampledHours
+            let profile = altitudeGridM |> List.map (profileLevel atTime)
+            let quality = qualityFlags terrain profile
+            { Profile = (if quality.HasData then Some profile else None); QualityFlags = quality.Flags }
 
     /// Interpolates pressure levels vertically and in time without extrapolation.
     let atArrival (sample: TimedSample) (series: VerticalSeries) =

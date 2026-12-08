@@ -335,21 +335,32 @@ module Weather =
         if isNull values then None
         else match values.TryGetValue key with true, value -> Some value | _ -> None
 
+    let private unitConversions: Map<string * string, float -> float> =
+        [ ("temperature_2m", "°C"), id
+          ("temperature_2m", "°F"), (fun value -> (value - 32.0) / 1.8)
+          ("apparent_temperature", "°C"), id
+          ("apparent_temperature", "°F"), (fun value -> (value - 32.0) / 1.8)
+          ("precipitation", "mm"), id
+          ("precipitation", "inch"), (fun value -> value * 25.4)
+          ("snowfall", "cm"), (fun value -> value * 10.0 / 7.0)
+          ("snowfall", "inch"), (fun value -> value * 25.4 / 7.0)
+          ("precipitation_probability", "%"), id
+          ("wind_direction_10m", "°"), id
+          ("weather_code", "wmo code"), id
+          ("wind_speed_10m", "m/s"), id
+          ("wind_speed_10m", "km/h"), (fun value -> value / 3.6)
+          ("wind_speed_10m", "mph"), (fun value -> value * 0.44704)
+          ("wind_speed_10m", "kn"), (fun value -> value * 1852.0 / 3600.0)
+          ("wind_gusts_10m", "m/s"), id
+          ("wind_gusts_10m", "km/h"), (fun value -> value / 3.6)
+          ("wind_gusts_10m", "mph"), (fun value -> value * 0.44704)
+          ("wind_gusts_10m", "kn"), (fun value -> value * 1852.0 / 3600.0) ]
+        |> Map.ofList
+
     let private conversion field unitName =
-        match field, unitName with
-        | ("temperature_2m" | "apparent_temperature"), "°C" -> Ok id
-        | ("temperature_2m" | "apparent_temperature"), "°F" -> Ok(fun value -> (value - 32.0) / 1.8)
-        | "precipitation", "mm" -> Ok id
-        | "precipitation", "inch" -> Ok(fun value -> value * 25.4)
-        | "snowfall", "cm" -> Ok(fun value -> value * 10.0 / 7.0)
-        | "snowfall", "inch" -> Ok(fun value -> value * 25.4 / 7.0)
-        | "precipitation_probability", "%" | "wind_direction_10m", "°" -> Ok id
-        | "weather_code", "wmo code" -> Ok id
-        | ("wind_speed_10m" | "wind_gusts_10m"), "m/s" -> Ok id
-        | ("wind_speed_10m" | "wind_gusts_10m"), "km/h" -> Ok(fun value -> value / 3.6)
-        | ("wind_speed_10m" | "wind_gusts_10m"), "mph" -> Ok(fun value -> value * 0.44704)
-        | ("wind_speed_10m" | "wind_gusts_10m"), "kn" -> Ok(fun value -> value * 1852.0 / 3600.0)
-        | _ -> bad ("Unsupported or missing units for " + field + ".")
+        match Map.tryFind (field, unitName) unitConversions with
+        | Some convert -> Ok convert
+        | None -> bad ("Unsupported or missing units for " + field + ".")
 
     let private parseNumber convert (value: JsonElement) =
         match value.ValueKind with

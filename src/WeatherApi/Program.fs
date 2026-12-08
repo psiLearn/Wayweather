@@ -11,6 +11,84 @@ open System.Threading.Tasks
 open System.Net.Http
 open System.Diagnostics
 
+let private configureWeatherProvider (services: IServiceCollection) =
+    services.AddTransient<Weather.IWeatherProvider>(fun provider ->
+        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>()
+        let gate = provider.GetRequiredService<UpstreamGate>()
+        let clients = provider.GetRequiredService<IHttpClientFactory>()
+        let ecmwf () =
+            let client = clients.CreateClient(typeof<EcmwfOpenData.EcmwfOpenDataWeatherProvider>.FullName)
+            EcmwfOpenData.EcmwfOpenDataWeatherProvider(
+                client,
+                options,
+                gate,
+                provider.GetRequiredService<BoundedAsyncCache<Result<byte array, Domain.AppError>>>())
+                :> Weather.IWeatherProvider
+        let selectedProvider =
+            match options.Value.WeatherService with
+            | "OpenMeteo" ->
+                let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+                let primary = ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
+                    gate,
+                    provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider
+                if options.Value.EcmwfFallbackEnabled then Weather.EcmwfFallbackWeatherProvider(primary, ecmwf()) :> Weather.IWeatherProvider
+                else primary
+            | "EcmwfOpenData" -> ecmwf ()
+            | service -> raise (InvalidOperationException($"Unsupported weather service selection: {service}."))
+        let dwdFallback =
+            if options.Value.DwdIconFallbackEnabled then
+                let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
+                Some(
+                    Weather.OpenMeteoWeatherProvider(
+                        client,
+                        options,
+                        gate,
+                        provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>(),
+                        "dwd_icon_seamless")
+                    :> Weather.IWeatherProvider)
+            else None
+        let noaaFallback =
+            if options.Value.NoaaGfsEnabled then
+                let client = clients.CreateClient(typeof<NoaaGfs.NoaaGfsVerticalProvider>.FullName)
+                Some(
+                    NoaaGfs.NoaaGfsVerticalProvider(
+                        client,
+                        options,
+                        gate,
+                        provider.GetRequiredService<BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, Domain.AppError>>>(),
+                        provider.GetRequiredService<NoaaGfsRequestGate>())
+                    :> Weather.IWeatherProvider)
+            else None
+        let verticalFallbacks =
+            [ yield! dwdFallback |> Option.toList
+              yield! noaaFallback |> Option.toList
+              if options.Value.EcmwfVerticalFallbackEnabled && options.Value.WeatherService <> "EcmwfOpenData" then
+                  yield ecmwf () ]
+        Weather.VerticalFallbackWeatherProvider(
+            selectedProvider,
+            (dwdFallback |> Option.toList) @ (noaaFallback |> Option.toList),
+            verticalFallbacks,
+            options.Value.WeatherService <> "EcmwfOpenData")
+            :> Weather.IWeatherProvider) |> ignore
+
+let private configureRequestMiddleware (app: WebApplication) =
+    app.Use(Func<HttpContext, RequestDelegate, Task>(fun context next -> task {
+        let limit = context.RequestServices.GetRequiredService<IOptions<WeatherApiOptions>>().Value.MaxRequestBodyBytes
+        let bodySizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>()
+        if not (isNull bodySizeFeature) && not bodySizeFeature.IsReadOnly then
+            let detectionAllowance = min 81920 (limit + 1)
+            bodySizeFeature.MaxRequestBodySize <- Nullable(int64 (limit + detectionAllowance))
+        context.Response.Headers["X-Correlation-ID"] <- context.TraceIdentifier
+        if context.Request.Path = PathString("/api/v1/route-forecasts") then
+            use activity = Telemetry.startRequest context.TraceIdentifier
+            if not (isNull activity) then activity.SetTag("http.method", context.Request.Method) |> ignore
+            let stopwatch = Diagnostics.Stopwatch.StartNew()
+            try do! next.Invoke context
+            finally Telemetry.requestDuration.Record stopwatch.Elapsed.TotalMilliseconds
+        else
+            do! next.Invoke context
+    })) |> ignore
+
 let createAppWithServices (args: string array) (configureServices: IServiceCollection -> unit) =
     let builder = WebApplication.CreateBuilder(args)
     builder.Services.AddGiraffe() |> ignore
@@ -57,65 +135,7 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     builder.Services.AddHttpClient<Weather.OpenMeteoWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     builder.Services.AddHttpClient<EcmwfOpenData.EcmwfOpenDataWeatherProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
     builder.Services.AddHttpClient<NoaaGfs.NoaaGfsVerticalProvider>(fun client -> client.Timeout <- System.Threading.Timeout.InfiniteTimeSpan) |> ignore
-    builder.Services.AddTransient<Weather.IWeatherProvider>(fun provider ->
-        let options = provider.GetRequiredService<IOptions<WeatherApiOptions>>()
-        let gate = provider.GetRequiredService<UpstreamGate>()
-        let clients = provider.GetRequiredService<IHttpClientFactory>()
-        let ecmwf () =
-            let client = clients.CreateClient(typeof<EcmwfOpenData.EcmwfOpenDataWeatherProvider>.FullName)
-            EcmwfOpenData.EcmwfOpenDataWeatherProvider(
-                client,
-                options,
-                gate,
-                provider.GetRequiredService<BoundedAsyncCache<Result<byte array, Domain.AppError>>>())
-                :> Weather.IWeatherProvider
-        let selectedProvider =
-            match options.Value.WeatherService with
-            | "OpenMeteo" ->
-                let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
-                let primary = ActivatorUtilities.CreateInstance<Weather.OpenMeteoWeatherProvider>(provider, client,
-                    gate,
-                    provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>()) :> Weather.IWeatherProvider
-                if options.Value.EcmwfFallbackEnabled then Weather.EcmwfFallbackWeatherProvider(primary, ecmwf()) :> Weather.IWeatherProvider
-                else primary
-            | "EcmwfOpenData" ->
-                ecmwf ()
-            | service -> raise (InvalidOperationException($"Unsupported weather service selection: {service}."))
-        let dwdFallback =
-            if options.Value.DwdIconFallbackEnabled then
-                let client = clients.CreateClient(typeof<Weather.OpenMeteoWeatherProvider>.FullName)
-                Some(
-                    Weather.OpenMeteoWeatherProvider(
-                        client,
-                        options,
-                        gate,
-                        provider.GetRequiredService<BoundedAsyncCache<Result<string, Domain.AppError>>>(),
-                        "dwd_icon_seamless")
-                    :> Weather.IWeatherProvider)
-            else None
-        let noaaFallback =
-            if options.Value.NoaaGfsEnabled then
-                let client = clients.CreateClient(typeof<NoaaGfs.NoaaGfsVerticalProvider>.FullName)
-                Some(
-                    NoaaGfs.NoaaGfsVerticalProvider(
-                        client,
-                        options,
-                        gate,
-                        provider.GetRequiredService<BoundedAsyncCache<Result<Map<string * int, Grib2.Field>, Domain.AppError>>>(),
-                        provider.GetRequiredService<NoaaGfsRequestGate>())
-                    :> Weather.IWeatherProvider)
-            else None
-        let verticalFallbacks =
-            [ yield! dwdFallback |> Option.toList
-              yield! noaaFallback |> Option.toList
-              if options.Value.EcmwfVerticalFallbackEnabled && options.Value.WeatherService <> "EcmwfOpenData" then
-                  yield ecmwf () ]
-        Weather.VerticalFallbackWeatherProvider(
-            selectedProvider,
-            (dwdFallback |> Option.toList) @ (noaaFallback |> Option.toList),
-            verticalFallbacks,
-            options.Value.WeatherService <> "EcmwfOpenData")
-            :> Weather.IWeatherProvider) |> ignore
+    configureWeatherProvider builder.Services
     builder.Services.AddSingleton<ForecastService.IClock, ForecastService.SystemClock>() |> ignore
     builder.Services.AddTransient<ForecastService.Environment>() |> ignore
     builder.Services.AddSingleton<IForecastStore>(fun provider ->
@@ -124,22 +144,7 @@ let createAppWithServices (args: string array) (configureServices: IServiceColle
     configureServices builder.Services
     let app = builder.Build()
     app.UseCors("BrowserClient") |> ignore
-    app.Use(Func<HttpContext, RequestDelegate, Task>(fun context next -> task {
-        let limit = context.RequestServices.GetRequiredService<IOptions<WeatherApiOptions>>().Value.MaxRequestBodyBytes
-        let bodySizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>()
-        if not (isNull bodySizeFeature) && not bodySizeFeature.IsReadOnly then
-            let detectionAllowance = min 81920 (limit + 1)
-            bodySizeFeature.MaxRequestBodySize <- Nullable(int64 (limit + detectionAllowance))
-        context.Response.Headers["X-Correlation-ID"] <- context.TraceIdentifier
-        if context.Request.Path = PathString("/api/v1/route-forecasts") then
-            use activity = Telemetry.startRequest context.TraceIdentifier
-            if not (isNull activity) then activity.SetTag("http.method", context.Request.Method) |> ignore
-            let stopwatch = Diagnostics.Stopwatch.StartNew()
-            try do! next.Invoke context
-            finally Telemetry.requestDuration.Record stopwatch.Elapsed.TotalMilliseconds
-        else
-            do! next.Invoke context
-    })) |> ignore
+    configureRequestMiddleware app
     app.UseGiraffe(choose [
         GET >=> route "/health" >=> json {| Status = "healthy" |}
         GET >=> route "/api/v1/meteogram.svg" >=> (fun next context -> task {

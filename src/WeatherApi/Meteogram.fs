@@ -102,19 +102,23 @@ module Meteogram =
             else 0.5
         plotLeft + max 0.0 (min 1.0 ratio) * plotWidth
 
+    let private labelDays (duration: TimeSpan) =
+        let days = int duration.TotalDays
+        if duration.Hours = 0 then $"{days}d" else $"{days}d {duration.Hours}h"
+
+    let private labelHours (duration: TimeSpan) =
+        let hours = int duration.TotalHours
+        if duration.Minutes = 0 then $"{hours}h" else $"{hours}h {duration.Minutes}m"
+
+    let private labelMinutes (duration: TimeSpan) =
+        let minutes = int duration.TotalMinutes
+        if duration.Seconds = 0 then $"{minutes}m" else $"{minutes}m {duration.Seconds}s"
+
     let private elapsedLabel (duration: TimeSpan) =
         if duration <= TimeSpan.Zero then "0m"
-        elif duration.TotalDays >= 1.0 then
-            let days = int duration.TotalDays
-            let hours = duration.Hours
-            if hours = 0 then $"{days}d" else $"{days}d {hours}h"
-        elif duration.TotalHours >= 1.0 then
-            let hours = int duration.TotalHours
-            let minutes = duration.Minutes
-            if minutes = 0 then $"{hours}h" else $"{hours}h {minutes}m"
-        elif duration.TotalMinutes >= 1.0 then
-            let minutes = int duration.TotalMinutes
-            if duration.Seconds = 0 then $"{minutes}m" else $"{minutes}m {duration.Seconds}s"
+        elif duration.TotalDays >= 1.0 then labelDays duration
+        elif duration.TotalHours >= 1.0 then labelHours duration
+        elif duration.TotalMinutes >= 1.0 then labelMinutes duration
         else $"{int duration.TotalSeconds}s"
 
     let private axisTicks (samples: ForecastSample array) axis =
